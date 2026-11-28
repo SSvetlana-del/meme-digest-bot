@@ -5,6 +5,7 @@ import type { QueuePort } from './queue.js';
 import type { TelegramPort } from './telegram.js';
 import { DeliveryUncertainError, TelegramError } from './telegram.js';
 import type { Research, ImageAsset } from './types.js';
+import { failureDetails } from './errors.js';
 export interface AgentsPort {
  moderateTopic(topic:string):Promise<{allowed:boolean;reason?:string}>;
  research(topic:string):Promise<Research>;
@@ -63,13 +64,16 @@ export class Orchestrator {
     }
     await this.store.save(job);
    }catch(error){
+    const failure=failureDetails(error,job.stage);
+    job.error=failure.code;
+    console.error('Job stage failed',{stage:job.stage,code:failure.code});
     if(job.stage==='sending'){
      if(job.messageIds?.length===2)throw error; // Redis outage: queue retries settlement using receipt.
      await this.store.fail(job,!(error instanceof TelegramError));
      await this.status(job,error instanceof DeliveryUncertainError?'Telegram не подтвердил доставку. Проверьте чат: картинки могли прийти. Повторную отправку автоматически не делаю.':'Не удалось отправить альбом. Попробуйте позже.');
     }else{
      await this.store.fail(job);
-     await this.status(job,'Не получилось собрать два подтвержденных актуальных мема с изображениями или сервис временно недоступен. Попробуйте уточнить тему. Бесплатная попытка сохранена.');
+     await this.status(job,`${failure.hint}\nКод: ${failure.code}. Бесплатная попытка сохранена.`);
     }
     return;
    }

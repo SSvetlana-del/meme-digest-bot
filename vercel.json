@@ -8,6 +8,10 @@
     "api/worker.ts": {
       "maxDuration": 300,
       "includeFiles": "certs/**"
+    },
+    "api/setup.ts": {
+      "maxDuration": 120,
+      "includeFiles": "certs/**"
     }
   },
   "headers": [

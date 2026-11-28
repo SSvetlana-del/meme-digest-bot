@@ -3,6 +3,7 @@ import { Redis } from '@upstash/redis';
 import { config } from '../src/config.js';
 import { constantEqual } from '../src/http.js';
 import { registerWebhook,SetupError } from '../src/webhook-setup.js';
+import { diagnoseGiga } from '../src/diagnostics.js';
 export default async function handler(req:VercelRequest,res:VercelResponse){
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.method!=='POST')return res.status(405).end();
@@ -15,6 +16,10 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
   if(!constantEqual(secret,env.TELEGRAM_WEBHOOK_SECRET))return res.status(401).json({error:'Секрет не совпал. Введите значение TELEGRAM_WEBHOOK_SECRET из Vercel, без пробелов.'});
   if(!process.env.GIGACHAT_CREDENTIALS?.trim())return res.status(400).json({error:'Не заполнена GIGACHAT_CREDENTIALS. Добавьте ключ в Vercel и выполните Redeploy.'});
   try{await new Redis({url:env.UPSTASH_REDIS_REST_URL,token:env.UPSTASH_REDIS_REST_TOKEN}).ping();}catch{return res.status(502).json({error:'Redis недоступен. Проверьте UPSTASH_REDIS_REST_URL и UPSTASH_REDIS_REST_TOKEN в Vercel.'});}
+  if(typeof body==='object'&&body!==null&&'action' in body&&body.action==='diagnose'){
+   const checks=await diagnoseGiga();
+   return res.status(200).json({ok:true,diagnostic:checks});
+  }
   const result=await registerWebhook(env);
   return res.status(200).json({ok:true,...result});
  }catch(error){
