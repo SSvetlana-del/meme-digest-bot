@@ -32,7 +32,7 @@ function fixture(){
 describe('Durable orchestration and free quota',()=>{
  it('sends exactly two images and charges once even when QStash replays',async()=>{
   const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');await f.worker.step('tg-1');
-  expect(f.telegram.album).toHaveBeenCalledTimes(1);expect(f.telegram.album.mock.calls[0]?.length).toBe(4);
+  expect(f.telegram.album).toHaveBeenCalledTimes(1);expect(f.telegram.album.mock.calls[0]?.length).toBe(3);
   expect(await f.store.used(42)).toBe(1);expect((await f.store.get('tg-1'))?.stage).toBe('done');
  });
  it('allows only two free posts then announces unavailable payment',async()=>{
@@ -74,4 +74,18 @@ describe('Durable orchestration and free quota',()=>{
  it('does not turn an expired edit draft into a newly charged topic',async()=>{
   const f=fixture();await f.bot.handle(f.update(1,'/edit убери хэштеги'));expect(f.store.jobs.size).toBe(0);expect(f.queue.enqueue).not.toHaveBeenCalled();
  });
+});
+
+it('keeps research URLs out of the default result and reveals them on a bound source button',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
+ expect(JSON.stringify(f.telegram.text.mock.calls)).not.toContain('https://example.org');
+ expect(f.telegram.text).toHaveBeenLastCalledWith(42,expect.stringContaining('Иллюстрации:'),'tg-1');
+ await f.bot.handle({update_id:2,callback_query:{id:'callback',data:'sources:tg-1',from:{id:42},message:{chat:{id:42,type:'private'}}}});
+ expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('https://example.org/one');
+ expect(await f.store.used(42)).toBe(1);
+});
+it('does not reveal another users source records through a guessed job ID',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');f.telegram.text.mockClear();
+ await f.bot.handle({update_id:2,callback_query:{id:'callback',data:'sources:tg-1',from:{id:43},message:{chat:{id:43,type:'private'}}}});
+ expect(JSON.stringify(f.telegram.text.mock.calls)).not.toContain('https://example.org');
 });

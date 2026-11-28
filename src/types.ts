@@ -11,6 +11,7 @@ export interface MemeFact {
   summary: string;
   origin: string;
   usage: string;
+  joke?: string;
   imageKeywords: string[];
   sourceIds: string[];
 }

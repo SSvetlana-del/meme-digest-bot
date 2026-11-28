@@ -3,6 +3,7 @@ import type { Job } from './job.js';
 import type { StorePort } from './store.js';
 import type { QueuePort } from './queue.js';
 import type { TelegramPort } from './telegram.js';
+import {sourceMessages} from './presentation.js';
 export const updateSchema=z.object({
  update_id:z.number().int().nonnegative(),
  message:z.object({text:z.string().max(5000).optional(),from:z.object({id:z.number().int()}),chat:z.object({id:z.number().int(),type:z.string()})}).optional(),
@@ -17,6 +18,13 @@ export class Bot {
   if(!chat||!user)return;
   if(chat.type!=='private'){await this.telegram.text(chat.id,'Напишите мне в личные сообщения — темы и правки обрабатываются там.');return;}
   let text=message?.text?.trim()??'';
+  if(text==='/sources'||callback?.data==='sources'||callback?.data?.startsWith('sources:')){
+   const id=callback?.data?.slice('sources:'.length);
+   const draft=id&&/^tg-\d+$/.test(id)?await this.store.get(id):await this.store.last(user);
+   if(!draft||draft.userId!==user||draft.chatId!==chat.id||draft.stage!=='done'){await this.telegram.text(chat.id,'Источники этого поста уже недоступны. Черновики хранятся 24 часа.');return;}
+   for(const message of sourceMessages(draft))await this.telegram.text(chat.id,message);
+   return;
+  }
   if(callback?.data==='edit'){
    if(!await this.store.last(user)){await this.telegram.text(chat.id,'Сначала подготовьте пост: пришлите тему.');return;}
    await this.store.editing(user,true);await this.telegram.text(chat.id,'Напишите, что изменить в тексте: например, «сократи вступление». Факты и изображения останутся прежними. /cancel — выйти из правок.');return;

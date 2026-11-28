@@ -6,6 +6,7 @@ import type { TelegramPort } from './telegram.js';
 import { DeliveryUncertainError, TelegramError } from './telegram.js';
 import type { Research, ImageAsset } from './types.js';
 import { failureDetails } from './errors.js';
+import { imageCreditSummary } from './presentation.js';
 export interface AgentsPort {
  moderateTopic(topic:string):Promise<{allowed:boolean;reason?:string}>;
  research(topic:string):Promise<Research>;
@@ -52,14 +53,12 @@ export class Orchestrator {
     }else if(job.stage==='deliver'){
      if(!job.images||job.images.length!==2||!job.post||!job.research)throw new Error('Delivery checkpoint incomplete');
      const files=await Promise.all(job.images.map(image=>this.agents.downloadImage(image)));
-     const attribution=imageAttribution(job);
      job.stage='sending';await this.store.save(job);
-     job.messageIds=await this.telegram.album(job.chatId,job.post,files,attribution);
+     job.messageIds=await this.telegram.album(job.chatId,job.post,files);
      // Persist Telegram receipt before committing usage. Retried workers can settle the receipt without resending.
      await this.store.save(job);
      await this.store.complete(job);
-     for(const text of credits(job))await this.status(job,text);
-     try{await this.telegram.text(job.chatId,'Готово. Можно изменить текст или задать новую тему.',true);}catch{}
+     try{await this.telegram.text(job.chatId,imageCreditSummary(job),job.id);}catch{}
      return;
     }
     await this.store.save(job);
@@ -81,22 +80,4 @@ export class Orchestrator {
    await this.queue.enqueue(job);
   }finally{await this.store.unlock(id,token);}
  }
-}
-export function imageAttribution(job:Job):string {
- const text='Изображения (тематические иллюстрации, не оригиналы мемов):\n'+(job.images??[]).map((a,i)=>`${i+1}. ${a.title.slice(0,50)} — ${a.author.slice(0,70)}; ${a.license}\n${a.sourceUrl}`).join('\n');
- if(text.length>1024)throw new Error('Image attribution exceeds caption limit');
- return text;
-}
-export function credits(job:Job):string[] {
- if(!job.research||!job.images)return [];
- const heading=`Источники обзора (проверено ${job.research.checkedAt.slice(0,10)}):\n`;
- const messages:string[]=[];let current=heading;
- for(const [i,s] of job.research.sources.entries()){
-  const entry=`${i+1}. ${s.title.slice(0,180)}\n${s.url}\n`;
-  if(entry.length>3900)continue;
-  if((current+entry).length>3900){messages.push(current);current='Источники (продолжение):\n';}
-  current+=entry;
- }
- if(current!==heading)messages.push(current);
- return messages;
 }

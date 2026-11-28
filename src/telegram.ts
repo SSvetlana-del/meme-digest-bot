@@ -4,8 +4,8 @@ export class TelegramError extends Error {
 }
 export class DeliveryUncertainError extends Error {}
 export interface TelegramPort {
- text(chatId:number,text:string,buttons?:boolean):Promise<void>;
- album(chatId:number,post:string,files:{bytes:Uint8Array;contentType:string}[],attribution:string):Promise<number[]>;
+ text(chatId:number,text:string,buttons?:boolean|string):Promise<void>;
+ album(chatId:number,post:string,files:{bytes:Uint8Array;contentType:string}[]):Promise<number[]>;
 }
 export class Telegram implements TelegramPort {
  private async call(method:string,body:Record<string,unknown>){
@@ -13,14 +13,14 @@ export class Telegram implements TelegramPort {
   const d=await r.json() as {ok:boolean;error_code?:number;result:unknown};
   if(!d.ok)throw new TelegramError(d.error_code??r.status);return d.result;
  }
- async text(chatId:number,text:string,buttons=false){
-  await this.call('sendMessage',{chat_id:chatId,text:text.slice(0,4000),link_preview_options:{is_disabled:true},...(buttons?{reply_markup:{inline_keyboard:[[{text:'✏️ Изменить текст',callback_data:'edit'},{text:'Новая тема',callback_data:'new'}]]}}:{})});
+ async text(chatId:number,text:string,buttons:boolean|string=false){
+  await this.call('sendMessage',{chat_id:chatId,text:text.slice(0,4000),link_preview_options:{is_disabled:true},...(buttons?{reply_markup:{inline_keyboard:[[{text:'✏️ Изменить текст',callback_data:'edit'},{text:'Новая тема',callback_data:'new'}],[{text:'Источники и авторы',callback_data:typeof buttons==='string'?`sources:${buttons}`:'sources'}]]}}:{})});
  }
  async callback(id:string){await this.call('answerCallbackQuery',{callback_query_id:id});}
- async album(chatId:number,post:string,files:{bytes:Uint8Array;contentType:string}[],attribution:string){
-  if(files.length!==2||post.length>1024||attribution.length>1024)throw new Error('Invalid album');
+ async album(chatId:number,post:string,files:{bytes:Uint8Array;contentType:string}[]){
+  if(files.length!==2||post.length>1024)throw new Error('Invalid album');
   const form=new FormData();form.set('chat_id',String(chatId));
-  const media=files.map((file,i)=>{form.set(`photo${i}`,new Blob([Buffer.from(file.bytes)],{type:file.contentType}),`meme${i}.${file.contentType==='image/png'?'png':'jpg'}`);return {type:'photo',media:`attach://photo${i}`,caption:i===0?post:attribution};});
+  const media=files.map((file,i)=>{form.set(`photo${i}`,new Blob([Buffer.from(file.bytes)],{type:file.contentType}),`meme${i}.${file.contentType==='image/png'?'png':'jpg'}`);return {type:'photo',media:`attach://photo${i}`,...(i===0?{caption:post}:{})};});
   form.set('media',JSON.stringify(media));
   let d:{ok:boolean;error_code?:number;result?:{message_id:number}[]};
   try {

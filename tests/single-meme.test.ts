@@ -5,7 +5,7 @@ import {gigaJSON} from '../src/gigachat.js';
 import {searchNews,searchWikimedia} from '../src/sources.js';
 import {research,findImages} from '../src/agents.js';
 import type {Research,ImageAsset} from '../src/types.js';
-const meme={name:'Котенок-рыцарь',summary:'Котенок в рыцарском образе.',usage:'Шутливая реакция на вызов.',imageKeywords:['kitten knight meme','kitten','cat'],sourceIds:['s1'],evidence:[{sourceId:'s1',quote:'Котенок-рыцарь стал мемом'}]};
+const meme={name:'Котенок-рыцарь',summary:'Котенок в рыцарском образе.',usage:'Шутливая реакция на вызов.',joke:'Маленький котенок ведет себя как грозный воин.',imageKeywords:['kitten knight meme','kitten','cat'],sourceIds:['s1'],evidence:[{sourceId:'s1',quote:'Котенок-рыцарь стал мемом'}]};
 const source={id:'s1',title:'Котенок-рыцарь стал мемом',excerpt:'В обзоре рассказали о котенке-рыцаре и его образе.',url:'https://example.org/meme',publishedAt:'2026-11-28T00:00:00Z',accessedAt:'2026-11-28T12:00:00Z'};
 const facts:Research={topic:'котенок-рыцарь',checkedAt:'2026-11-28',memes:[{...meme,origin:'Не подтверждено'}],sources:[source]};
 const images:ImageAsset[]=['cat-one','cat-two'].map(name=>({url:`https://upload.wikimedia.org/${name}.jpg`,sourceUrl:`https://commons.wikimedia.org/wiki/${name}`,title:name,author:'A',license:'CC BY 2.0',contextual:true}));
