@@ -1,0 +1,32 @@
+import {beforeEach,afterEach,it,expect,vi} from 'vitest';
+import {z} from 'zod';
+const {http}=vi.hoisted(()=>({http:vi.fn()}));
+vi.mock('undici',()=>({fetch:http,Agent:class{},EnvHttpProxyAgent:class{}}));
+const oauth=()=>Response.json({access_token:'fake-access-token',expires_at:Date.now()+3600000});
+const reply=(args:unknown,finish='function_call')=>Response.json({choices:[{message:{role:'assistant',content:'',function_call:{name:'provide_result',arguments:args}},finish_reason:finish}]});
+beforeEach(()=>{vi.resetModules();http.mockReset();vi.stubEnv('GIGACHAT_CREDENTIALS','fake-authorization-key');});
+afterEach(()=>vi.unstubAllEnvs());
+it('requests real API function arguments instead of relying solely on prose JSON instructions',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply({allowed:true}));
+ const {gigaJSON}=await import('../src/gigachat.js');
+ expect(await gigaJSON('Модерация',{topic:'кот'},z.object({allowed:z.boolean()}))).toEqual({allowed:true});
+ const body=JSON.parse(http.mock.calls[1]![1].body);expect(body.function_call).toEqual({name:'provide_result'});expect(body.functions).toHaveLength(1);expect(body.functions[0].parameters.properties.allowed.type).toBe('boolean');expect(body.functions[0].parameters).not.toHaveProperty('$schema');
+});
+it('supports JSON-string function arguments and does not turn explicit false into true',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply('{"allowed":"false"}'));
+ const {gigaJSON}=await import('../src/gigachat.js');expect(await gigaJSON('Модерация',{},z.object({allowed:z.boolean()}))).toEqual({allowed:false});
+});
+it('falls back to native response_format if a model rejects custom function parameters',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({error:'unsupported'},{status:422})).mockResolvedValueOnce(Response.json({choices:[{message:{content:'{"allowed":true}'},finish_reason:'stop'}]}));
+ const {gigaJSON}=await import('../src/gigachat.js');expect(await gigaJSON('Модерация',{},z.object({allowed:z.boolean()}))).toEqual({allowed:true});
+ const body=JSON.parse(http.mock.calls[2]![1].body);expect(body.response_format).toMatchObject({type:'json_schema',strict:true});expect(body.function_call).toBe('none');
+});
+it('repairs the actual failed schema and gets a larger bounded budget after truncation',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply('{"allowed":','length')).mockResolvedValueOnce(reply({allowed:true}));
+ const {gigaJSON}=await import('../src/gigachat.js');expect(await gigaJSON('Модерация',{},z.object({allowed:z.boolean()}))).toEqual({allowed:true});
+ const body=JSON.parse(http.mock.calls[2]![1].body);expect(body.max_tokens).toBe(6000);expect(JSON.parse(body.messages[1].content)).toMatchObject({previousOutput:'{"allowed":',validationIssues:[{code:'truncated',path:''}]});
+});
+it('does not retry or accept a provider safety refusal',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply({allowed:true},'blacklist'));
+ const {gigaJSON}=await import('../src/gigachat.js');await expect(gigaJSON('Модерация',{},z.object({allowed:z.boolean()}))).rejects.toMatchObject({code:'GIGA_OUTPUT_BLOCKED'});expect(http).toHaveBeenCalledTimes(2);
+});
