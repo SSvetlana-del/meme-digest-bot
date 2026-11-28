@@ -1,0 +1,13 @@
+import { it,vi,expect } from 'vitest';
+const {publish}=vi.hoisted(()=>({publish:vi.fn(async()=>({messageId:'1'}))}));
+vi.mock('@upstash/qstash',()=>({Client:class {publish=publish;}}));
+import { Queue } from '../src/queue.js';
+import type { Job } from '../src/job.js';
+it('publishes durable signed work with raw body, compatible deduplication ID and timeout',async()=>{
+ vi.stubEnv('TELEGRAM_BOT_TOKEN','123:abc');vi.stubEnv('TELEGRAM_WEBHOOK_SECRET','a'.repeat(32));vi.stubEnv('APP_URL','https://bot.example');
+ vi.stubEnv('UPSTASH_REDIS_REST_URL','https://redis.example');vi.stubEnv('UPSTASH_REDIS_REST_TOKEN','test');
+ for(const key of ['QSTASH_TOKEN','QSTASH_CURRENT_SIGNING_KEY','QSTASH_NEXT_SIGNING_KEY'])vi.stubEnv(key,'test');
+ await new Queue().enqueue({id:'tg-1',stage:'research'} as Job);
+ expect(publish).toHaveBeenCalledWith(expect.objectContaining({url:'https://bot.example/api/worker',body:'{"jobId":"tg-1"}',headers:{'Content-Type':'text/plain'},deduplicationId:'tg-1-research',timeout:300,retryDelay:'320000'}));
+ vi.unstubAllEnvs();
+});

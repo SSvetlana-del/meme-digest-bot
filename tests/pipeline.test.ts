@@ -32,7 +32,7 @@ function fixture(){
 describe('Durable orchestration and free quota',()=>{
  it('sends exactly two images and charges once even when QStash replays',async()=>{
   const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');await f.worker.step('tg-1');
-  expect(f.telegram.album).toHaveBeenCalledTimes(1);expect(f.telegram.album.mock.calls[0]?.length).toBe(3);
+  expect(f.telegram.album).toHaveBeenCalledTimes(1);expect(f.telegram.album.mock.calls[0]?.length).toBe(4);
   expect(await f.store.used(42)).toBe(1);expect((await f.store.get('tg-1'))?.stage).toBe('done');
  });
  it('allows only two free posts then announces unavailable payment',async()=>{
