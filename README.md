@@ -31,7 +31,7 @@ Node.js 22 + TypeScript, Vercel Functions, GigaChat API, Upstash Redis и QStash
 
 ### 0. Репозиторий GitHub
 
-Создание нового репозитория через текущее подключение GitHub недоступно (`createRepository: Resource not accessible by integration`). Исходники собраны локально и в ZIP. Создайте на GitHub пустой приватный репозиторий `meme-digest-bot` и передайте его ссылку — после проверки доступа код можно будет отправить туда без ручной загрузки отдельных файлов. Не загружайте `node_modules` и `.env`.
+Код загружен в <https://github.com/SSvetlana-del/meme-digest-bot>. Импортируйте этот репозиторий в Vercel. Все изменения нужно отправлять в ветку `main`; при подключенном GitHub Vercel будет собирать их автоматически. Не добавляйте `.env` и `node_modules` в GitHub.
 
 ### 1. Импорт в Vercel
 
