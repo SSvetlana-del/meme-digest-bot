@@ -30,3 +30,11 @@ it('does not retry or accept a provider safety refusal',async()=>{
  http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply({allowed:true},'blacklist'));
  const {gigaJSON}=await import('../src/gigachat.js');await expect(gigaJSON('Модерация',{},z.object({allowed:z.boolean()}))).rejects.toMatchObject({code:'GIGA_OUTPUT_BLOCKED'});expect(http).toHaveBeenCalledTimes(2);
 });
+
+it('provides exact field limits on repair, including constraints omitted from portable function schema',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply({queries:['a','b','c']})).mockResolvedValueOnce(reply({queries:['мем кот','мем PHP','cat meme']}));
+ const {gigaJSON}=await import('../src/gigachat.js');const schema=z.object({queries:z.array(z.string().min(3)).length(3)});
+ expect((await gigaJSON('Поиск',{},schema)).queries).toHaveLength(3);
+ const repaired=JSON.parse(JSON.parse(http.mock.calls[2]![1].body).messages[1].content);
+ expect(repaired.validationSchema.properties.queries.items.minLength).toBe(3);expect(repaired.validationIssues[0].path).toBe('queries.0');
+});

@@ -60,7 +60,7 @@ export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T
  let mode:'function'|'json_schema'='function';
  return runStructured(schema,async(repair,attempt)=>{
   const instructions=system+(mode==='function'?'\nВерни результат через функцию provide_result. Это только контейнер структурированных данных, внешние действия не выполняются.':'\nВерни только JSON по заданной схеме.')+(repair?'\nИсправь конкретные ошибки из validationIssues, сохрани проверенные факты, не выдумывай новые поля или источники.':'');
-  const payload=repair?{originalInput:input,previousOutput:repair.previous,validationIssues:repair.issues}:input;
+  const payload=repair?{originalInput:input,previousOutput:repair.previous,validationIssues:repair.issues,validationSchema:spec}:input;
   const options=()=>mode==='function'?{
    max_tokens:attempt?6000:4096,function_call:{name:'provide_result'},functions:[{name:'provide_result',description:'Return validated structured result from the provided source data.',parameters:functionSchema(spec)}],
   }:{max_tokens:attempt?6000:4096,response_format:{type:'json_schema',schema:spec,strict:true},function_call:'none'};
