@@ -1,0 +1,47 @@
+import { Redis } from '@upstash/redis';
+import { config, RETENTION_SECONDS } from './config.js';
+import type { Job } from './job.js';
+export interface StorePort {
+ begin(job:Job):Promise<'started'|'duplicate'|'busy'|'limit'>;
+ get(id:string):Promise<Job|null>; save(job:Job):Promise<void>;
+ lock(id:string,token:string):Promise<boolean>; unlock(id:string,token:string):Promise<void>;
+ complete(job:Job):Promise<void>;fail(job:Job,uncertain?:boolean):Promise<void>;
+ last(user:number):Promise<Job|null>;used(user:number):Promise<number>;
+ editing(user:number,value?:boolean):Promise<boolean>;
+}
+const BEGIN=`
+if redis.call('EXISTS',KEYS[1])==1 then return 'duplicate' end
+if redis.call('EXISTS',KEYS[2])==1 then return 'busy' end
+if ARGV[3]=='new' and tonumber(redis.call('GET',KEYS[3]) or '0')>=2 then return 'limit' end
+redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[4])
+redis.call('SET',KEYS[2],ARGV[2],'EX',3600)
+return 'started'`;
+const COMPLETE=`
+local raw=redis.call('GET',KEYS[1]); if not raw then return 0 end
+local prev=cjson.decode(raw); if prev.stage=='done' then return 0 end
+redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[3])
+if ARGV[4]=='new' then redis.call('INCR',KEYS[3]) end
+redis.call('SET',KEYS[4],ARGV[2],'EX',ARGV[3])
+if redis.call('GET',KEYS[2])==ARGV[2] then redis.call('DEL',KEYS[2]) end
+return 1`;
+export class Store implements StorePort {
+ private redis:Redis;
+ constructor(redis?:Redis){this.redis=redis??new Redis({url:config().UPSTASH_REDIS_REST_URL,token:config().UPSTASH_REDIS_REST_TOKEN});}
+ async begin(job:Job){return await this.redis.eval(BEGIN,[`job:${job.id}`,`active:${job.userId}`,`used:${job.userId}`],[JSON.stringify(job),job.id,job.mode,RETENTION_SECONDS]) as 'started'|'duplicate'|'busy'|'limit';}
+ async get(id:string){return this.redis.get<Job>(`job:${id}`);}
+ async save(job:Job){await this.redis.set(`job:${job.id}`,job,{ex:RETENTION_SECONDS});}
+ async lock(id:string,token:string){return (await this.redis.set(`lock:${id}`,token,{nx:true,ex:310}))==='OK';}
+ async unlock(id:string,token:string){await this.redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",[`lock:${id}`],[token]);}
+ async complete(job:Job){await this.redis.eval(COMPLETE,[`job:${job.id}`,`active:${job.userId}`,`used:${job.userId}`,`last:${job.userId}`],[JSON.stringify({...job,stage:'done'}),job.id,RETENTION_SECONDS,job.mode]);}
+ async fail(job:Job,uncertain=false){
+  await this.save({...job,stage:uncertain?'uncertain':'failed'});
+  // An uncertain delivery keeps its reservation. Do not auto-send a duplicate album.
+  if(!uncertain)await this.redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",[`active:${job.userId}`],[job.id]);
+ }
+ async last(user:number){const id=await this.redis.get<string>(`last:${user}`);return id?this.get(id):null;}
+ async used(user:number){return Number(await this.redis.get<number>(`used:${user}`)??0);}
+ async editing(user:number,value?:boolean){
+  if(value!==undefined){if(value)await this.redis.set(`edit:${user}`,1,{ex:3600});else await this.redis.del(`edit:${user}`);return value;}
+  return Boolean(await this.redis.get(`edit:${user}`));
+ }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "meme-digest-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit",
+    "webhook:setup": "node --env-file-if-exists=.env --import tsx scripts/set-webhook.ts",
+    "smoke": "node --env-file-if-exists=.env --import tsx scripts/smoke.ts",
+    "jobs:resolve": "node --env-file-if-exists=.env --import tsx scripts/resolve-job.ts"
+  },
+  "dependencies": {
+    "@upstash/qstash": "2.13.0",
+    "@upstash/redis": "1.41.1",
+    "@vercel/node": "34.0.0",
+    "fast-xml-parser": "5.12.1",
+    "undici": "8.14.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
