@@ -11,8 +11,9 @@
     "test": "vitest run",
     "build": "tsc --noEmit",
     "webhook:setup": "node --env-file-if-exists=.env --import tsx scripts/set-webhook.ts",
-    "smoke": "node --env-file-if-exists=.env --import tsx scripts/smoke.ts",
-    "jobs:resolve": "node --env-file-if-exists=.env --import tsx scripts/resolve-job.ts"
+    "smoke": "node --env-file-if-exists=.env --import tsx scripts/smoke-images.ts",
+    "jobs:resolve": "node --env-file-if-exists=.env --import tsx scripts/resolve-job.ts",
+    "smoke:images": "node --env-file-if-exists=.env --import tsx scripts/smoke-images.ts"
   },
   "dependencies": {
     "@upstash/qstash": "2.13.0",

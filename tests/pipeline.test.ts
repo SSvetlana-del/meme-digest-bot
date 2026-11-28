@@ -7,6 +7,10 @@ import type { StorePort } from '../src/store.js';
 import type { Research,ImageAsset } from '../src/types.js';
 const research:Research={topic:'работа',checkedAt:'2026-11-28T12:00:00Z',memes:[{name:'Первый мем',summary:'Суть первого мема',origin:'Не подтверждено',usage:'Реакция на работу',imageKeywords:['one'],sourceIds:['s1']},{name:'Второй мем',summary:'Суть второго мема',origin:'Не подтверждено',usage:'Реакция на отдых',imageKeywords:['two'],sourceIds:['s2']}],sources:[{id:'s1',title:'Первый источник',url:'https://example.org/one',excerpt:'Суть',publishedAt:'2026-11-27T00:00:00Z',accessedAt:'2026-11-28T00:00:00Z'},{id:'s2',title:'Второй источник',url:'https://example.org/two',excerpt:'Суть',publishedAt:'2026-11-27T00:00:00Z',accessedAt:'2026-11-28T00:00:00Z'}]};
 const images:ImageAsset[]=['one','two'].map(title=>({title,url:`https://upload.wikimedia.org/${title}.png`,sourceUrl:`https://commons.wikimedia.org/wiki/${title}`,author:'Author',license:'CC BY-SA 4.0',contextual:true}));
+for(const [i,meme] of research.memes.entries()){
+ const asset=images[i]!;asset.contextual=false;asset.sourceImageId=`s${i+1}-img1`;asset.memeName=meme.name;meme.imageIds=[asset.sourceImageId];
+ research.sources[i]!.images=[{id:asset.sourceImageId,url:asset.url,title:asset.title,context:meme.name+': '+meme.summary,sourceUrl:asset.sourceUrl,author:asset.author,license:asset.license}];
+}
 class MemoryStore implements StorePort {
  jobs=new Map<string,Job>();counts=new Map<number,number>();active=new Map<number,string>();lastIds=new Map<number,string>();edits=new Set<number>();locks=new Set<string>();
  async begin(j:Job){if(this.jobs.has(j.id))return 'duplicate' as const;if(this.active.has(j.userId))return 'busy' as const;if(j.mode==='new'&&(this.counts.get(j.userId)??0)>=2)return 'limit' as const;this.jobs.set(j.id,structuredClone(j));this.active.set(j.userId,j.id);return 'started' as const;}
@@ -23,7 +27,7 @@ class MemoryStore implements StorePort {
 function fixture(){
  const store=new MemoryStore();const queue={enqueue:vi.fn(async(_j:Job)=>{})};
  const telegram={text:vi.fn(async()=>{}),album:vi.fn(async()=>[101,102])};
- const agents:AgentsPort={moderateTopic:vi.fn(async()=>({allowed:true})),research:vi.fn(async()=>research),writePost:vi.fn(async()=> 'О чем говорят два мема? Первый мем и Второй мем — обзор. А какой видели вы? #мемы #обзор #сеть'),findImages:vi.fn(async()=>images),downloadImage:vi.fn(async()=>({bytes:new Uint8Array([1,2,3]),contentType:'image/png'}))};
+ const agents:AgentsPort={moderateTopic:vi.fn(async()=>({allowed:true})),research:vi.fn(async()=>research),writePost:vi.fn(async()=> 'О чем говорят два мема? Первый мем и Второй мем — обзор. А какой видели вы? #мемы #обзор #сеть'),findImages:vi.fn(async()=>images),downloadImage:vi.fn(async(image:ImageAsset)=>({bytes:new Uint8Array([image.url.includes('one')?1:2]),contentType:'image/png'}))};
  const bot=new Bot(store,queue,telegram),worker=new Orchestrator(store,queue,telegram,agents);
  const update=(id:number,text='работа')=>({update_id:id,message:{from:{id:42},chat:{id:42,type:'private'},text}});
  async function finish(id:string){for(let i=0;i<6;i++)await worker.step(id);}
@@ -79,7 +83,7 @@ describe('Durable orchestration and free quota',()=>{
 it('keeps research URLs out of the default result and reveals them on a bound source button',async()=>{
  const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
  expect(JSON.stringify(f.telegram.text.mock.calls)).not.toContain('https://example.org');
- expect(f.telegram.text).toHaveBeenLastCalledWith(42,expect.stringContaining('Иллюстрации:'),'tg-1');
+ expect(f.telegram.text).toHaveBeenLastCalledWith(42,expect.stringContaining('Изображения:'),'tg-1');
  await f.bot.handle({update_id:2,callback_query:{id:'callback',data:'sources:tg-1',from:{id:42},message:{chat:{id:42,type:'private'}}}});
  expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('https://example.org/one');
  expect(await f.store.used(42)).toBe(1);
@@ -88,4 +92,11 @@ it('does not reveal another users source records through a guessed job ID',async
  const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');f.telegram.text.mockClear();
  await f.bot.handle({update_id:2,callback_query:{id:'callback',data:'sources:tg-1',from:{id:43},message:{chat:{id:43,type:'private'}}}});
  expect(JSON.stringify(f.telegram.text.mock.calls)).not.toContain('https://example.org');
+});
+
+it('repairs legacy keyword illustrations during free edits instead of sending them again',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
+ const old=(await f.store.get('tg-1'))!;old.images=old.images!.map(x=>({...x,contextual:true}));old.research!.memes.forEach(m=>delete m.imageIds);await f.store.save(old);
+ await f.bot.handle(f.update(2,'/edit Исправь картинки'));await f.finish('tg-2');
+ expect(f.agents.research).toHaveBeenCalledTimes(2);expect(f.agents.findImages).toHaveBeenCalledTimes(2);expect(await f.store.used(42)).toBe(1);
 });

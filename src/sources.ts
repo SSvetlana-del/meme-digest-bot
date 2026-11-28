@@ -137,7 +137,7 @@ export async function searchNews(queries: string[], now = new Date()): Promise<S
       if (remaining < 240) return [];
       const excerpt = source.excerpt.slice(0, Math.min(6000, remaining)); remaining -= excerpt.length;
       return [{ ...source, excerpt }];
-    }).map((source, i) => ({ ...source, id: `s${i + 1}` }));
+    }).map((source, i) => ({ ...source, id: `s${i + 1}`,images:source.images?.map(image=>({...image,id:`s${i+1}-${image.id}`})) }));
 }
 
 interface WikiImage {
@@ -163,8 +163,9 @@ export async function searchWikimedia(query: string): Promise<ImageAsset[]> {
   });
 }
 export async function downloadImage(asset: ImageAsset): Promise<{ bytes: Uint8Array; contentType: string }> {
-  if (!/^https:\/\/upload\.wikimedia\.org\//.test(asset.url)) throw new Error('Unsupported image provider');
+  // URL must already be bound to publisher image evidence by the orchestrator.
+  await publicURL(asset.url);
   const result = await fetchPublic(asset.url, 8_000_000);
-  if (!/^https:\/\/upload\.wikimedia\.org\//.test(result.url) || !/^image\/(jpeg|png)(?:;|$)/.test(result.type)) throw new Error('Unsupported image type');
+  if (!/^image\/(jpeg|png)(?:;|$)/.test(result.type)) throw new Error('Unsupported image type');
   return { bytes: result.bytes, contentType: result.type.split(';')[0]! };
 }

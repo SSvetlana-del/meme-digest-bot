@@ -8,7 +8,8 @@ const sources: Source[] = [
   { id: 's1', title: 'Мем первая история стал предметом обсуждения', excerpt: 'Мем первая история используют для шуток про офис.', url: 'https://example.com/a', publishedAt: '2026-11-27T00:00:00Z', accessedAt: '2026-11-28T00:00:00Z' },
   { id: 's2', title: 'Второй мем снова в новостях', excerpt: 'Второй мем применяют как реакцию на неожиданную новость.', url: 'https://example.com/b', publishedAt: '2026-11-27T00:00:00Z', accessedAt: '2026-11-28T00:00:00Z' },
 ];
-const meme = (i: number) => ({ name: `мем ${i}`, summary: 'Описание по источникам.', usage: 'Используется как реакция.', joke:'Комичное несоответствие ожиданию.', imageKeywords: ['meme'], sourceIds: [`s${i}`], evidence: [{ sourceId: `s${i}`, quote: sources[i-1]!.title }] });
+for(const [index,s] of sources.entries())s.images=[{id:`s${index+1}-img1`,url:`https://images.example/meme-${index+1}.png`,title:s.title,context:s.excerpt,sourceUrl:s.url,author:'Author',license:'CC BY 4.0'}];
+const meme = (i: number) => ({ name: `мем ${i}`, summary: 'Описание по источникам.', usage: 'Используется как реакция.', joke:'Комичное несоответствие ожиданию.', imageKeywords: ['meme'], sourceIds: [`s${i}`],imageIds:[`s${i}-img1`], evidence: [{ sourceId: `s${i}`, quote: sources[i-1]!.title }] });
 describe('research safety and freshness', () => {
   it('keeps only dated recent evidence and strips markup', () => {
     const xml = '<rss><channel><item><title>Новый мем</title><link>https://example.com/a</link><pubDate>Fri, 27 Nov 2026 10:00:00 GMT</pubDate><description>&lt;b&gt;Описание&lt;/b&gt;</description></item><item><title>Old</title><link>https://example.com/b</link><pubDate>Mon, 01 Jan 2024 10:00:00 GMT</pubDate></item><item><title>Undated</title><link>https://example.com/c</link></item></channel></rss>';

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
+import {selectBoundImages,hasImageEvidence} from './image-binding.js';
+import {preferOriginalImages} from './article-images.js';
 import { gigaJSON, gigaText } from './gigachat.js';
-import { searchNews, searchWikimedia, downloadImage, RECENCY_DAYS } from './sources.js';
+import { searchNews, fetchPublic, downloadImage, RECENCY_DAYS } from './sources.js';
 import { ResearchUnavailableError, type ImageAsset, type Research, type Source } from './types.js';
 export { ResearchUnavailableError, downloadImage };
 
@@ -17,8 +19,9 @@ export async function moderateTopic(topic: string): Promise<{ allowed: boolean; 
   return verdict.allowed ? { allowed: true } : { allowed: false, reason: 'Не могу подготовить пост на эту тему. Выберите безопасную тему без контента 18+ и наркотиков.' };
 }
 const memeSchema = z.object({ name: z.string().min(2).max(120), summary: z.string().min(10).max(450),
-  usage: z.string().min(5).max(400), joke:z.string().min(10).max(450), imageKeywords: z.array(z.string().min(2).max(100)).min(1).max(3),
+  usage: z.string().min(5).max(400), joke:z.string().min(10).max(450), imageKeywords: z.array(z.string().min(2).max(100)).max(3).default([]),
   sourceIds: z.array(z.string()).min(1).max(5),
+  imageIds:z.array(z.string()).min(1).max(2),
   evidence: z.array(z.object({ sourceId: z.string(), quote: z.string().min(12).max(500) })).min(1).max(3),
   originEvidence: z.object({ sourceId: z.string(), quote: z.string().min(12).max(300) }).optional(),
 });
@@ -29,10 +32,11 @@ export function validateResearchFacts(raw: z.infer<typeof researchSchema>, sourc
   const byId = new Map(sources.map(s => [s.id, s]));
   for (const meme of raw.memes) {
     if (meme.sourceIds.some(id => !byId.has(id))) throw new ResearchUnavailableError();
+    if(meme.imageIds.some(id=>!sources.filter(s=>meme.sourceIds.includes(s.id)).flatMap(s=>s.images??[]).some(image=>image.id===id)))throw new ServiceError('IMAGE_REFERENCE_INVALID','Не удалось сопоставить изображения и описание мема.');
     for (const evidence of meme.evidence) {
       const source = byId.get(evidence.sourceId);
       const compact = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-      if (!source || !meme.sourceIds.includes(source.id) || !compact(source.title + ' ' + source.excerpt).includes(compact(evidence.quote))) throw new ResearchUnavailableError();
+      if (!source || !meme.sourceIds.includes(source.id) || !compact(source.title + ' ' + source.excerpt + ' ' + (source.images??[]).map(i=>i.context).join(' ')).includes(compact(evidence.quote))) throw new ResearchUnavailableError();
     }
   }
 }
@@ -52,28 +56,34 @@ export async function research(topic: string): Promise<Research> {
   const now = new Date();
   const sources = await searchNews(queries.queries, now);
   if (!sources.length) throw new ServiceError('RESEARCH_NO_RECENT_SOURCES','Поиск не нашел свежих публикаций по этой теме.');
-  const raw = await gigaJSON(DATA_RULE + ` Ты агент-ресерчер. У тебя нет собственного доступа в интернет: используй ТОЛЬКО переданную подборку реальных публикаций за последние ${RECENCY_DAYS} дней. Выбери ОДИН ИЛИ ДВА подтвержденных мема/мемных формата, относящихся к теме. Не требуй два разных мема: если пользователь назвал один конкретный мем, разбери именно его. Один обзор/подборка может быть источником для двух мемов. Мем может быть старым, если он действительно обсуждается в свежей публикации. Можно использовать проверяемое описательное название мема, когда у формата нет короткого общепринятого имени. Картинка со словом «мем» сама по себе не тренд. Актуальность означает недавнее освещение мема источником; не заявляй измеренную популярность. Если доказательств недостаточно — верни {"memes":[]}. Не заполняй пробелы из памяти. Не путай дату статьи с датой появления мема. Для каждого верни name, summary (что именно изображено или происходит, конкретные персонажи и действие по источнику), joke (в чем шутка: неожиданное сравнение, противоречие, узнаваемая бытовая ситуация; объясни простыми словами на основе материала, не общими фразами «это забавно»), usage (в каких жизненных ситуациях им отвечают и что выражают; если применение неизвестно, предложи понятный пример с пометкой «можно использовать», либо «Способ применения не уточнен в найденных публикациях»), imageKeywords (три английских запроса для Wikimedia: конкретный мем, простая тематическая иллюстрация, широкая предметная тема, например programmer или cat), sourceIds, evidence:[{sourceId,quote}]. quote — точная непрерывная цитата из title/excerpt, подтверждающая выбранный мем. Если точная цитата прямо сообщает появление/создание мема и год, можешь добавить originEvidence:{sourceId,quote}; иначе НЕ добавляй это поле. Не включай sexual/adult/drugs темы. Формат {"memes":[...]}.`,
+  if(new Set(sources.flatMap(s=>s.images??[]).map(i=>i.url)).size<2)throw new ServiceError('IMAGE_MATCH_NOT_FOUND','Публикации найдены, но в них нет двух подтвержденных изображений мемов. Случайные картинки не подставляю.');
+  const raw = await gigaJSON(DATA_RULE + ` Ты агент-ресерчер. У тебя нет собственного доступа в интернет: используй ТОЛЬКО переданную подборку реальных публикаций за последние ${RECENCY_DAYS} дней. Выбери ОДИН ИЛИ ДВА подтвержденных мема/мемных формата, относящихся к теме, ДЛЯ КОТОРЫХ В sources.images ЕСТЬ ТОЧНО СООТВЕТСТВУЮЩИЕ КАРТИНКИ. Картинки из другой темы, диаграммы, исходный код, логотипы и случайные фото не являются заменой мема. Сопоставляй heading/title/context изображения с конкретной сценой и шуткой. Для каждого мема верни imageIds из переданной коллекции. Название name должно дословно присутствовать в title/context соответствующей картинки (можно убрать лишь пунктуацию). Используй оригинальное название изображения, не придумывай его перевод. Для одного мема требуются две разные подтвержденные картинки/варианта этого же мема; для двух мемов — минимум по одной на каждый. Если картинки не соответствуют сцене — этот мем не выбирай. Не выдумывай ID или URL. Не требуй два разных мема: если пользователь назвал один конкретный мем, разбери именно его. Один обзор/подборка может быть источником для двух мемов. Мем может быть старым, если он действительно обсуждается в свежей публикации. Можно использовать проверяемое описательное название мема, когда у формата нет короткого общепринятого имени. Картинка со словом «мем» сама по себе не тренд. Актуальность означает недавнее освещение мема источником; не заявляй измеренную популярность. Если доказательств недостаточно — верни {"memes":[]}. Не заполняй пробелы из памяти. Не путай дату статьи с датой появления мема. Для каждого верни name, summary (что именно изображено или происходит, конкретные персонажи и действие по источнику), joke (в чем шутка: неожиданное сравнение, противоречие, узнаваемая бытовая ситуация; объясни простыми словами на основе материала, не общими фразами «это забавно»), usage (в каких жизненных ситуациях им отвечают и что выражают; если применение неизвестно, предложи понятный пример с пометкой «можно использовать», либо «Способ применения не уточнен в найденных публикациях»), sourceIds, imageIds (точные ID соответствующих изображений), evidence:[{sourceId,quote}]. quote — точная непрерывная цитата из title/excerpt/images.context, подтверждающая выбранный мем. Если точная цитата прямо сообщает появление/создание мема и год, можешь добавить originEvidence:{sourceId,quote}; иначе НЕ добавляй это поле. Не включай sexual/adult/drugs темы. Формат {"memes":[...]}.`,
     { topic, checkedAt: now.toISOString(), sources }, researchSchema);
   validateResearchFacts(raw, sources);
   // Search snippets establish recent coverage, not the original creation date.
   const memes = raw.memes.map(meme => { const { evidence: _evidence, originEvidence: _origin, ...fact }=meme;return {...fact,origin:originFromEvidence(meme,sources)}; }) as Research['memes'];
   // Final post and selected images are moderated before any delivery.
   const used = new Set(memes.flatMap(m => m.sourceIds));
-  return { topic, checkedAt: now.toISOString(), memes, sources: sources.filter(s => used.has(s.id)) };
+  const result:Research={topic,checkedAt:now.toISOString(),memes,sources:sources.filter(s=>used.has(s.id))};
+  if(!hasImageEvidence(result))throw new ServiceError('IMAGE_MATCH_NOT_FOUND','Не нашлись две картинки, которые соответствуют найденным мемам. Случайные иллюстрации не подставляю.');
+  return result;
 }
 async function requireSafeOutput(content: unknown): Promise<void> {
   const result = await gigaJSON(DATA_RULE + ' Ты модератор результатов. Допускай безопасный обзор мемов. Запрещены adult/NSFW, эротика, сексуализация несовершеннолетних, наркотики и инструкции опасных незаконных действий. Верни {\"allowed\":boolean}.', { content }, z.object({ allowed: z.boolean() }));
   if (!result.allowed) throw new ResearchUnavailableError('Найденные материалы не прошли модерацию. Выберите другую тему.');
 }
+export function cleanEditorialText(post:string):string{
+ return post.replace(/^#{1,6}\s+/gm,'').replace(/\*\*([^*]+)\*\*/g,'$1').replace(/^\s*(?:Что происходит|В ч[её]м шутка|Когда используют|Как используют)\s*:\s*$/gmi,'').replace(/\n{3,}/g,'\n\n').trim();
+}
 export function validatePost(post: string): string {
-  const cleaned = post.trim();
+  const cleaned = cleanEditorialText(post);
   const hashtagCount = (cleaned.match(/#[\p{L}\p{N}_]+/gu) || []).length;
   if (/https?:\/\/|www\.|\[(?:s\d+|\d+)\]/i.test(cleaned)) throw new Error('Post must explain memes, not list source links');
   if (cleaned.length > 1024 || cleaned.length < 80 || hashtagCount < 3 || hashtagCount > 5) throw new Error('Copywriter post does not satisfy length/hashtag constraints');
   return cleaned;
 }
 export async function writePost(facts: Research, revision?: string, previousPost?: string): Promise<string> {
-  const system = DATA_RULE + ' Ты редактор информационного Telegram-канала о мемах. Напиши живой, понятный разбор на русском до 1024 символов со всеми пробелами и хэштегами. Не делай дайджест ссылок. Ориентир: название мема, затем 2–3 коротких абзаца: что происходит в картинке/ролике; в чем шутка и почему ситуация узнаваема; как и в каких повседневных случаях используют этот образ. Для двух мемов дай каждому конкретное объяснение, а не общий список названий. Используй summary, joke и usage. Происхождение и автора добавляй только если они подтверждены; неизвестную дату просто опусти, не занимай пост служебными оговорками. В конце — короткий вопрос читателю и 3–5 хэштегов. Тон информационный, разговорный, без канцелярита и рекламных клише. Названия memes.name воспроизводи дословно. Не пиши «по данным источников», «в статье говорится», «обзор публикаций», номера источников, URL, названия сайтов и списки литературы: для них есть отдельная кнопка. Только проверенные факты из research; объяснение юмора и пример применения допустимы как интерпретация, а не новая биография мема. Не выдумывай даты, авторов и вирусность; дата статьи не является датой рождения мема. Пиши обычным текстом без HTML/Markdown. При revision измени прошлый текст согласно правке, сохрани все переданные мемы и факты. Верни только готовый пост.';
+  const system = DATA_RULE + ' Ты редактор информационного Telegram-канала о мемах. Напиши живой, понятный разбор на русском до 1024 символов со всеми пробелами и хэштегами. Не делай дайджест ссылок. Ориентир: название мема, затем 2–3 коротких абзаца: что происходит в картинке/ролике; в чем шутка и почему ситуация узнаваема; как и в каких повседневных случаях используют этот образ. Для двух мемов дай каждому конкретное объяснение, а не общий список названий. Используй summary, joke и usage. Происхождение и автора добавляй только если они подтверждены; неизвестную дату просто опусти, не занимай пост служебными оговорками. В конце — короткий вопрос читателю и 3–5 хэштегов. Тон информационный, разговорный, без канцелярита и рекламных клише. Названия memes.name воспроизводи дословно. Не пиши «по данным источников», «в статье говорится», «обзор публикаций», номера источников, URL, названия сайтов и списки литературы: для них есть отдельная кнопка. Только проверенные факты из research; объяснение юмора и пример применения допустимы как интерпретация, а не новая биография мема. Не выдумывай даты, авторов и вирусность; дата статьи не является датой рождения мема. Пиши обычным текстом без HTML/Markdown, без ## и ** и без служебных подзаголовков «Что происходит», «В чем шутка», «Когда используют»: нужен связный рассказ. Порядок разбора соответствует картинкам: первый переданный мем — первая картинка, второй — вторая. Описывай именно выбранные изображения из sources.images, а не другую картинку о той же теме. При revision измени прошлый текст согласно правке, сохрани все переданные мемы и факты. Верни только готовый пост.';
 
   const first = await gigaText(system, { research: facts, revision, previousPost });
   let post: string;
@@ -88,23 +98,14 @@ export async function writePost(facts: Research, revision?: string, previousPost
   return post;
 }
 export async function findImages(facts: Research): Promise<ImageAsset[]> {
-  const used = new Set<string>(); const selected: ImageAsset[] = [];
-  const cache=new Map<string,Promise<ImageAsset[]>>();
-  for (let index=0;index<2;index++) {
-    const meme=facts.memes[index % facts.memes.length]!;
-    let chosen: ImageAsset | undefined;
-    const keywords=[...meme.imageKeywords.slice(0,3),...meme.imageKeywords.flatMap(q=>q.toLowerCase().split(/\W+/).filter(word=>word.length>3&&!['meme','memes','funny','internet','template'].includes(word)).slice(0,1))];
-    for (const query of [...new Set(keywords)].slice(0,5)) {
-      if(!cache.has(query))cache.set(query,searchWikimedia(query).catch(()=>[]));
-      const options = await cache.get(query)!;
-      chosen = options.filter(image => !used.has(image.url)&&!/(?:portrait|headshot|diagram|flowchart|pseudocode|source.code|code.listing|processor|race.condition|\(computer programmer\)|\(programmer\))/i.test(image.title)).sort((a,b)=>Number(/meme|comic|cartoon|mascot|drawing|illustration/i.test(b.title))-Number(/meme|comic|cartoon|mascot|drawing|illustration/i.test(a.title)))[0];
-      if (chosen) break;
-    }
-    if (!chosen) throw new ResearchUnavailableError('Не удалось найти две подходящие картинки с подтвержденной свободной лицензией. Попробуйте другую тему. Лимит не списан.');
-    // All keyword-selected files remain disclosed illustrations, not verified originals.
-    chosen.contextual = true;
-    selected.push(chosen); used.add(chosen.url);
-  }
-  await requireSafeOutput(selected.map(({ title }) => title));
+  const selected=selectBoundImages(facts);
+  const referenced=selected.map(asset=>facts.sources.flatMap(s=>s.images??[]).find(image=>image.id===asset.sourceImageId)!);
+  const originals=await preferOriginalImages(referenced,fetchPublic);
+  originals.forEach((original,index)=>{
+    const evidence=referenced[index]!,asset=selected[index]!;
+    evidence.url=original.url;evidence.author=original.author;evidence.license=original.license;
+    asset.url=original.url;asset.author=original.author;asset.license=original.license;
+  });
+  await requireSafeOutput(selected.map(image=>({title:image.title,meme:image.memeName})));
   return selected;
 }

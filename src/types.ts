@@ -1,3 +1,6 @@
+export interface SourceImage {
+  id:string;url:string;title:string;context:string;sourceUrl:string;author:string;license:string;
+}
 export interface Source {
   id: string;
   title: string;
@@ -5,6 +8,7 @@ export interface Source {
   publishedAt: string;
   accessedAt: string;
   excerpt: string;
+  images?:SourceImage[];
 }
 export interface MemeFact {
   name: string;
@@ -13,6 +17,7 @@ export interface MemeFact {
   usage: string;
   joke?: string;
   imageKeywords: string[];
+  imageIds?:string[];
   sourceIds: string[];
 }
 export interface Research {
@@ -29,6 +34,8 @@ export interface ImageAsset {
   license: string;
   /** True: licensed illustration, not a verified original meme. */
   contextual: boolean;
+  sourceImageId?:string;
+  memeName?:string;
 }
 export class ResearchUnavailableError extends Error {
   constructor(message = 'Не удалось подтвердить мемы по этой теме. Попробуйте более широкую тему или уточните ее.') {

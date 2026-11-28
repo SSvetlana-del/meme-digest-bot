@@ -1,5 +1,6 @@
 import { load } from 'cheerio';
 import type { Source } from './types.js';
+import { extractArticleImages } from './article-images.js';
 
 export interface FetchOptions { method?: 'GET' | 'POST'; body?: string; headers?: Record<string, string> }
 export type ArticleFetcher = (url: string, maxBytes?: number, timeoutMs?: number, options?: FetchOptions) => Promise<{ bytes: Uint8Array; type: string; url: string }>;
@@ -116,5 +117,5 @@ export async function enrichArticle(candidate: ArticleCandidate, fetcher: Articl
   const publication = extracted.publishedAt || candidate.publishedAt;
   if (!publication || !isRecentPublication(publication, now, days)) throw new Error('Publisher publication date is missing or outside freshness window');
   return { id: '', title: extracted.title || candidate.title, url: response.url, publishedAt: publication,
-    accessedAt: now.toISOString(), excerpt: extracted.text };
+    accessedAt: now.toISOString(), excerpt: extracted.text, images: extractArticleImages(Buffer.from(response.bytes).toString('utf8'), response.url) };
 }

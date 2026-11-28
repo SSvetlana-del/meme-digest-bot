@@ -7,6 +7,8 @@ import { DeliveryUncertainError, TelegramError } from './telegram.js';
 import type { Research, ImageAsset } from './types.js';
 import { failureDetails } from './errors.js';
 import { imageCreditSummary } from './presentation.js';
+import {hasImageEvidence,imagesBoundToFacts} from './image-binding.js';
+import {createHash} from 'node:crypto';
 export interface AgentsPort {
  moderateTopic(topic:string):Promise<{allowed:boolean;reason?:string}>;
  research(topic:string):Promise<Research>;
@@ -34,25 +36,29 @@ export class Orchestrator {
      await this.status(job,'Проверяю тему…');
      const decision=await this.agents.moderateTopic(job.mode==='edit'?`${job.topic}\nПравка: ${job.revision}`:job.topic);
      if(!decision.allowed){await this.store.fail(job);await this.status(job,'Не могу подготовить пост на эту тему. Темы 18+, наркотики и другой запрещенный контент не поддерживаются. Бесплатная попытка сохранена.');return;}
-     job.stage=job.mode==='edit'?'write':'research';
+     job.stage=job.mode==='edit'&&hasImageEvidence(job.research)?'write':'research';
     }else if(job.stage==='research'){
      await this.status(job,'Ресерчер ищет свежие упоминания мемов и проверяет источники…');
-     job.research=await this.agents.research(job.topic);job.stage=next[job.stage]!;
+     const requestTopic=job.mode==='edit'&&job.research?`${job.topic}. При наличии подтвержденных картинок приоритет этим мемам: ${job.research.memes.map(m=>m.name).join(', ')}`:job.topic;
+     job.research=await this.agents.research(requestTopic);job.stage=next[job.stage]!;
     }else if(job.stage==='write'){
      if(!job.research)throw new Error('Research checkpoint missing');
+     if(!hasImageEvidence(job.research)){job.stage='research';await this.store.save(job);await this.queue.enqueue(job);return;}
      await this.status(job,job.mode==='edit'?'Копирайтер вносит правки по проверенным фактам…':'Копирайтер готовит краткий обзор…');
      job.post=await this.agents.writePost(job.research,job.revision,job.previousPost);
      if(!job.post||job.post.length>1024)throw new Error('Caption exceeds Telegram limit');
-     job.stage=job.mode==='edit'?'deliver':next[job.stage]!;
+     job.stage=job.mode==='edit'&&imagesBoundToFacts(job.research,job.images)?'deliver':next[job.stage]!;
     }else if(job.stage==='images'){
      if(!job.research)throw new Error('Research checkpoint missing');
-     await this.status(job,'Художник подбирает две готовые картинки и проверяет лицензии…');
+     await this.status(job,'Подбираю картинки именно разбираемых мемов…');
      job.images=await this.agents.findImages(job.research);
      if(job.images.length!==2||job.images[0]?.url===job.images[1]?.url)throw new Error('Two distinct images required');
      job.stage=next[job.stage]!;
     }else if(job.stage==='deliver'){
      if(!job.images||job.images.length!==2||!job.post||!job.research)throw new Error('Delivery checkpoint incomplete');
+     if(!imagesBoundToFacts(job.research,job.images)){job.stage='research';delete job.images;delete job.post;await this.store.save(job);await this.queue.enqueue(job);return;}
      const files=await Promise.all(job.images.map(image=>this.agents.downloadImage(image)));
+     if(createHash('sha256').update(files[0]!.bytes).digest('hex')===createHash('sha256').update(files[1]!.bytes).digest('hex'))throw new Error('Duplicate image contents');
      job.stage='sending';await this.store.save(job);
      job.messageIds=await this.telegram.album(job.chatId,job.post,files);
      // Persist Telegram receipt before committing usage. Retried workers can settle the receipt without resending.
