@@ -19,7 +19,7 @@ export function gigaFailure(phase:'oauth'|'completion',status?:number,error?:unk
  if(status===401)hint=phase==='oauth'?'Гигачат не принял ключ авторизации. Проверьте GIGACHAT_CREDENTIALS: нужен ключ API без префикса Basic, не временный access_token.':'Гигачат не принял токен доступа. Проверьте ключ и GIGACHAT_SCOPE.';
  else if(status===402||status===429)hint='Гигачат сообщил об ограничении запросов или баланса. Проверьте доступный пакет API в личном кабинете.';
  else if(status===403)hint='Гигачат запретил доступ. Проверьте, что GIGACHAT_SCOPE соответствует вашему ключу и доступ к API активен.';
- else if(status===404)hint='Гигачат не нашел модель или API-адрес. Проверьте GIGACHAT_MODEL.';
+ else if(status===404)hint='Гигачат вернул 404: адрес API или модель недоступны. Нужна проверка совместимого адреса и списка моделей.';
  else if(status===400||status===422)hint='Гигачат отклонил формат запроса. Нужна проверка параметров API.';
  else if(!status){
   const reason=networkCode(error);

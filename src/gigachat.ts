@@ -4,9 +4,11 @@ import { rootCertificates } from 'node:tls';
 import { Agent, EnvHttpProxyAgent, fetch as secureFetch, type Dispatcher } from 'undici';
 import { z } from 'zod';
 import { gigaFailure,ServiceError } from './errors.js';
+import { completeWithFallback,configuredBase,type GigaBase } from './gigachat-api.js';
 
 let cachedToken: { token: string; until: number } | undefined;
 let dispatcher: Dispatcher | undefined;
+let activeBase:GigaBase|undefined;
 function transport() {
   if (!dispatcher) {
     const extra = process.env.GIGACHAT_CA_BASE64
@@ -38,16 +40,17 @@ async function accessToken(): Promise<string> {
 }
 export async function gigaText(system: string, input: unknown): Promise<string> {
   const token = await accessToken();
-  let response;
-  try { response = await secureFetch('https://api.giga.chat/v1/chat/completions', {
-    method: 'POST', dispatcher: transport(), signal: AbortSignal.timeout(35_000),
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: process.env.GIGACHAT_MODEL || 'GigaChat', temperature: 0.15, max_tokens: 2500,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }] }),
-  }); } catch(error) { throw gigaFailure('completion',undefined,error); }
-  if (!response.ok) { await response.body?.cancel(); if(response.status===401)cachedToken=undefined; throw gigaFailure('completion',response.status); }
-  const result = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1) }).parse(await response.json());
-  return result.choices[0]!.message.content.trim();
+  let result;
+  try {
+    result=await completeWithFallback(token,{
+      model:process.env.GIGACHAT_MODEL?.trim()||'GigaChat',temperature:0.15,max_tokens:2500,
+      messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}],
+    },activeBase??configuredBase(process.env.GIGACHAT_BASE_URL),
+    (url,init)=>secureFetch(url,{...init,dispatcher:transport()}));
+  }catch(error){if(error instanceof ServiceError&&error.code==='GIGA_COMPLETION_HTTP_401')cachedToken=undefined;throw error;}
+  activeBase=result.base;
+  const parsed=z.object({choices:z.array(z.object({message:z.object({content:z.string()})})).min(1)}).parse(result.data);
+  return parsed.choices[0]!.message.content.trim();
 }
 export async function gigaJSON<T>(system: string, input: unknown, schema: z.ZodType<T>): Promise<T> {
   const format = JSON.stringify(z.toJSONSchema(schema));
