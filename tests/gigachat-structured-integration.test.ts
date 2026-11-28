@@ -5,7 +5,7 @@ vi.mock('undici',()=>({fetch:http,Agent:class{},EnvHttpProxyAgent:class{}}));
 const oauth=()=>Response.json({access_token:'fake-access-token',expires_at:Date.now()+3600000});
 const reply=(args:unknown,finish='function_call')=>Response.json({choices:[{message:{role:'assistant',content:'',function_call:{name:'provide_result',arguments:args}},finish_reason:finish}]});
 beforeEach(()=>{vi.resetModules();http.mockReset();vi.stubEnv('GIGACHAT_CREDENTIALS','fake-authorization-key');});
-afterEach(()=>vi.unstubAllEnvs());
+afterEach(()=>{vi.unstubAllEnvs();vi.restoreAllMocks();});
 it('requests real API function arguments instead of relying solely on prose JSON instructions',async()=>{
  http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply({allowed:true}));
  const {gigaJSON}=await import('../src/gigachat.js');
@@ -29,6 +29,16 @@ it('repairs the actual failed schema and gets a larger bounded budget after trun
 it('does not retry or accept a provider safety refusal',async()=>{
  http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply({allowed:true},'blacklist'));
  const {gigaJSON}=await import('../src/gigachat.js');await expect(gigaJSON('Модерация',{},z.object({allowed:z.boolean()}))).rejects.toMatchObject({code:'GIGA_OUTPUT_BLOCKED'});expect(http).toHaveBeenCalledTimes(2);
+});
+it.each(['research_queries','research_sources'] as const)('identifies refusal during %s without replaying the request or logging its contents',async operation=>{
+ const warning=vi.spyOn(console,'warn').mockImplementation(()=>{});
+ const response=reply({},'blacklist');response.headers.set('x-request-id','provider-request-123');
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(response);
+ const {gigaJSON}=await import('../src/gigachat.js');
+ await expect(gigaJSON('private system text',{topic:'private user text'},z.object({queries:z.array(z.string())}),operation)).rejects.toMatchObject({code:'GIGA_OUTPUT_BLOCKED_'+operation.toUpperCase()});
+ expect(http).toHaveBeenCalledTimes(2);
+ expect(warning).toHaveBeenCalledWith('GigaChat provider refusal',expect.objectContaining({requestId:'provider-request-123'}));
+ expect(JSON.stringify(warning.mock.calls)).not.toMatch(/private|fake-access-token|fake-authorization-key/);
 });
 
 it('provides exact field limits on repair, including constraints omitted from portable function schema',async()=>{

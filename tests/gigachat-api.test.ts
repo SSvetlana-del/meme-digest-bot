@@ -12,6 +12,11 @@ it('does not duplicate a successful request',async()=>{
  const request=vi.fn().mockResolvedValue(Response.json({choices:[]}));
  await completeWithFallback(token,payload,GIGA_BASES[0],request);expect(request).toHaveBeenCalledTimes(1);
 });
+it('retains a bounded technical request ID and rejects arbitrary header text',async()=>{
+ const request=vi.fn().mockResolvedValueOnce(Response.json({choices:[]},{headers:{'x-request-id':'trace-123'}})).mockResolvedValueOnce(Response.json({choices:[]},{headers:{'x-request-id':'unexpected provider text'}}));
+ expect((await completeWithFallback(token,payload,GIGA_BASES[0],request)).requestId).toBe('trace-123');
+ expect((await completeWithFallback(token,payload,GIGA_BASES[0],request)).requestId).toBeUndefined();
+});
 it.each([401,403,429,500])('does not try another endpoint for HTTP %s',async status=>{
  const request=vi.fn().mockResolvedValue(Response.json({error:'rejected'},{status}));
  await expect(completeWithFallback(token,payload,GIGA_BASES[0],request)).rejects.toMatchObject({code:`GIGA_COMPLETION_HTTP_${status}`});expect(request).toHaveBeenCalledTimes(1);

@@ -47,15 +47,24 @@ async function complete(system:string,input:unknown,extra:Record<string,unknown>
   },activeBase??configuredBase(process.env.GIGACHAT_BASE_URL),(url,init)=>secureFetch(url,{...init,dispatcher:transport()}));
  }catch(error){if(error instanceof ServiceError&&error.code==='GIGA_COMPLETION_HTTP_401')cachedToken=undefined;throw error;}
  activeBase=result.base;
- return z.object({choices:z.array(z.object({message:z.object({content:z.string().nullable().optional(),function_call:z.object({name:z.string(),arguments:z.unknown()}).optional()}),finish_reason:z.string().optional()})).min(1)}).parse(result.data).choices[0]!;
+ const reply=z.object({choices:z.array(z.object({message:z.object({content:z.string().nullable().optional(),function_call:z.object({name:z.string(),arguments:z.unknown()}).optional()}),finish_reason:z.string().optional()})).min(1)}).parse(result.data).choices[0]!;
+ return {...reply,requestId:result.requestId,base:result.base};
+}
+type ResearchOperation='research_queries'|'research_sources';
+function blocked(reply:{requestId?:string;base:GigaBase},operation?:ResearchOperation):ServiceError{
+ const code='GIGA_OUTPUT_BLOCKED'+(operation?'_'+operation.toUpperCase():'');
+ // Only technical metadata; never log prompts, source bodies, credentials or refusal text.
+ console.warn('GigaChat provider refusal',{code,requestId:reply.requestId,base:reply.base});
+ const hint=operation==='research_queries'?'Гигачат отклонил составление поисковых запросов по этой теме.':operation==='research_sources'?'Гигачат отклонил разбор найденных публикаций. Это не означает, что ваша тема запрещена.':'Гигачат отклонил этот материал.';
+ return new ServiceError(code,hint);
 }
 export async function gigaText(system:string,input:unknown):Promise<string>{
  const reply=await complete(system,input,{function_call:'none'});
- if(reply.finish_reason==='blacklist')throw new ServiceError('GIGA_OUTPUT_BLOCKED','Гигачат отклонил создание этого текста.');
+ if(reply.finish_reason==='blacklist')throw blocked(reply);
  if(!reply.message.content?.trim())throw new ServiceError('GIGA_EMPTY_RESPONSE','Гигачат вернул пустой ответ.');
  return reply.message.content.trim();
 }
-export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T>):Promise<T>{
+export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T>,operation?:ResearchOperation):Promise<T>{
  const spec=z.toJSONSchema(schema) as JSONSchema;
  let mode:'function'|'json_schema'='function';
  return runStructured(schema,async(repair,attempt)=>{
@@ -71,7 +80,7 @@ export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T
     mode='json_schema';reply=await complete(system+'\nВерни только JSON по заданной схеме.',payload,options());
    }else throw error;
   }
-  if(reply.finish_reason==='blacklist')throw new ServiceError('GIGA_OUTPUT_BLOCKED','Гигачат отклонил этот материал.');
+  if(reply.finish_reason==='blacklist')throw blocked(reply,operation);
   const call=reply.message.function_call;
   if(call&&call.name!=='provide_result')throw new ServiceError('GIGA_UNEXPECTED_FUNCTION','Гигачат вернул неизвестную структуру ответа.');
   return {value:call?.arguments??reply.message.content??'',finishReason:reply.finish_reason};
