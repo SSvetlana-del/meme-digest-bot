@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../src/gigachat.js', () => ({ gigaJSON: vi.fn(), gigaText: vi.fn() }));
 import { gigaJSON, gigaText } from '../src/gigachat.js';
-import { moderateTopic, validatePost, validateResearchFacts, writePost } from '../src/agents.js';
+import { moderateTopic, validatePost, validateResearchFacts, writePost, originFromEvidence } from '../src/agents.js';
 import { parseNewsFeed, publicURL } from '../src/sources.js';
 import type { Research, Source } from '../src/types.js';
 const sources: Source[] = [
@@ -19,8 +19,9 @@ describe('research safety and freshness', () => {
     expect(() => validateResearchFacts({ memes: [meme(1), { ...meme(2), sourceIds: ['invented'] }] }, sources)).toThrow();
     expect(() => validateResearchFacts({ memes: [meme(1), { ...meme(2), evidence: [{ sourceId: 's2', quote: 'Несуществующая точная цитата' }] }] }, sources)).toThrow();
   });
-  it('fails honestly without two distinct memes', () => {
-    expect(() => validateResearchFacts({ memes: [meme(1)] }, sources)).toThrow();
+  it('accepts a single evidenced meme but rejects empty or duplicate inventions', () => {
+    expect(() => validateResearchFacts({ memes: [meme(1)] }, sources)).not.toThrow();
+    expect(() => validateResearchFacts({ memes: [] }, sources)).toThrow();
     expect(() => validateResearchFacts({ memes: [meme(1), meme(1)] }, sources)).toThrow();
   });
   it.each(['https://127.0.0.1/a', 'https://169.254.169.254/a', 'https://192.168.1.1/a', 'http://example.com/a', 'https://localhost/a', 'https://[::1]/a'])('rejects unsafe source %s', async url => {
@@ -56,7 +57,8 @@ describe('moderation and copywriting', () => {
 
 it('requires origin quotations to contain an explicit creation year, not just publication freshness', () => {
   const withOrigin = { ...meme(1), originEvidence: { sourceId: 's1', quote: sources[0]!.title } };
-  expect(() => validateResearchFacts({ memes: [withOrigin, meme(2)] }, sources)).toThrow();
+  expect(() => validateResearchFacts({ memes: [withOrigin, meme(2)] }, sources)).not.toThrow();
+  expect(originFromEvidence(withOrigin,sources)).toContain('не подтверждена');
 });
 it('counts UTF-16 units conservatively for Telegram emoji captions', () => {
   expect(() => validatePost('😀'.repeat(510) + ' #мем #сеть #обзор')).toThrow();

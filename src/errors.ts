@@ -30,6 +30,10 @@ export function gigaFailure(phase:'oauth'|'completion',status?:number,error?:unk
  return new ServiceError(code,hint);
 }
 export function failureDetails(error:unknown,stage:string):{code:string;hint:string}{
+ if(error instanceof Error&&error.name==='SourceSearchError'){
+  const phase=(error as Error&{phase?:string}).phase;
+  return {code:phase==='search'?'RESEARCH_SEARCH_UNAVAILABLE':'RESEARCH_ARTICLES_UNAVAILABLE',hint:phase==='search'?'Поисковые сервисы временно недоступны. Попробуйте позже.':'Публикации найдены, но не удалось получить достаточно свежего проверяемого текста. Попробуйте позже или другую тему.'};
+ }
  if(error instanceof ServiceError)return {code:error.code,hint:error.hint};
  if(error instanceof Error&&error.message==='GigaChat returned an invalid structured answer')return {code:'GIGA_INVALID_JSON',hint:'Гигачат вернул ответ в неподходящем формате. Попробуйте повторить запрос.'};
  if(error instanceof Error&&error.name==='ResearchUnavailableError')return {code:`${stage.toUpperCase()}_INSUFFICIENT_EVIDENCE`,hint:stage==='images'?'Не нашлись две подходящие картинки в открытой библиотеке. Попробуйте другую тему.':'Недостаточно подтвержденных сведений для обзора. Попробуйте более широкую тему.'};

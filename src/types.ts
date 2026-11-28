@@ -17,7 +17,7 @@ export interface MemeFact {
 export interface Research {
   topic: string;
   checkedAt: string;
-  memes: [MemeFact, MemeFact];
+  memes: [MemeFact] | [MemeFact, MemeFact];
   sources: Source[];
 }
 export interface ImageAsset {
@@ -30,7 +30,7 @@ export interface ImageAsset {
   contextual: boolean;
 }
 export class ResearchUnavailableError extends Error {
-  constructor(message = 'Не удалось подтвердить два свежих мема по этой теме. Попробуйте более широкую тему или уточните ее.') {
+  constructor(message = 'Не удалось подтвердить мемы по этой теме. Попробуйте более широкую тему или уточните ее.') {
     super(message);
     this.name = 'ResearchUnavailableError';
   }
