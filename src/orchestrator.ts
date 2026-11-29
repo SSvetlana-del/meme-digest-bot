@@ -4,15 +4,17 @@ import type { StorePort } from './store.js';
 import type { QueuePort } from './queue.js';
 import type { TelegramPort } from './telegram.js';
 import { DeliveryUncertainError, TelegramError } from './telegram.js';
-import type { Research, ImageAsset, ImageEditOptions } from './types.js';
+import type { Research, ImageAsset, ImageEditOptions,ResearchExclusions } from './types.js';
 import { failureDetails,ServiceError } from './errors.js';
 import {editKind} from './edit-intent.js';
 import { imageCreditSummary } from './presentation.js';
 import {hasImageEvidence,imagesBoundToFacts} from './image-binding.js';
 import {createHash} from 'node:crypto';
+import {assertNovelResearch} from './novelty.js';
+import {cleanEditorialText} from './plain-text.js';
 export interface AgentsPort {
  moderateTopic(topic:string):Promise<{allowed:boolean;reason?:string}>;
- research(topic:string):Promise<Research>;
+ research(topic:string,exclusions?:ResearchExclusions):Promise<Research>;
  writePost(research:Research,revision?:string,previous?:string):Promise<string>;
  findImages(research:Research,edit?:ImageEditOptions):Promise<ImageAsset[]>;
  downloadImage(image:ImageAsset):Promise<{bytes:Uint8Array;contentType:string}>;
@@ -43,9 +45,10 @@ export class Orchestrator {
      if(!decision.allowed){await this.store.fail(job);await this.status(job,'Не могу подготовить пост на эту тему. Темы 18+, наркотики и другой запрещенный контент не поддерживаются. Бесплатная попытка сохранена.');return;}
      job.stage=kind==='images'?'images':job.mode==='edit'&&hasImageEvidence(job.research)?'write':'research';
     }else if(job.stage==='research'){
-     await this.status(job,'Ресерчер ищет свежие упоминания мемов и проверяет источники…');
+     await this.status(job,job.mode==='again'?'Ищу другие мемы на ту же тему, исключая уже показанные…':'Ресерчер ищет свежие упоминания мемов и проверяет источники…');
      const requestTopic=job.mode==='edit'&&job.research?`${job.topic}. При наличии подтвержденных картинок приоритет этим мемам: ${job.research.memes.map(m=>m.name).join(', ')}`:job.topic;
-     job.research=await this.agents.research(requestTopic);job.stage=next[job.stage]!;
+     job.research=job.mode==='again'?await this.agents.research(requestTopic,job.exclusions):await this.agents.research(requestTopic);
+     assertNovelResearch(job.research,job.exclusions);job.stage=next[job.stage]!;
     }else if(job.stage==='write'){
      if(!job.research)throw new Error('Research checkpoint missing');
      if(!hasImageEvidence(job.research)){job.stage='research';await this.store.save(job);await this.queue.enqueue(job);return;}
@@ -62,10 +65,14 @@ export class Orchestrator {
      job.stage=next[job.stage]!;
     }else if(job.stage==='deliver'){
      if(!job.images||job.images.length!==2||!job.post||!job.research)throw new Error('Delivery checkpoint incomplete');
+     assertNovelResearch(job.research,job.exclusions);
+     if(job.mode==='again'&&job.images.some(image=>job.exclusions?.imageUrls.includes(image.url)))throw new ServiceError('RESEARCH_NO_NEW_MEMES','Получились уже показанные картинки. Дополнительная подборка сохранена.');
      if(!imagesBoundToFacts(job.research,job.images)){
       if(kind==='images')throw new ServiceError('EDIT_IMAGE_EVIDENCE_MISSING','Не удалось подтвердить соответствие новых картинок прежним фактам. Пост оставлен без изменений.');
       job.stage='research';delete job.images;delete job.post;await this.store.save(job);await this.queue.enqueue(job);return;
      }
+     job.post=cleanEditorialText(job.post);
+     if(!job.post||job.post.length>1024)throw new Error('Invalid plain text caption');
      const files=await Promise.all(job.images.map(image=>this.agents.downloadImage(image)));
      if(createHash('sha256').update(files[0]!.bytes).digest('hex')===createHash('sha256').update(files[1]!.bytes).digest('hex'))throw new Error('Duplicate image contents');
      job.stage='sending';await this.store.save(job);

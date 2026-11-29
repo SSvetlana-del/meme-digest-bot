@@ -5,6 +5,7 @@ import {gigaJSON} from '../src/gigachat.js';
 import {searchNews,searchWikimedia} from '../src/sources.js';
 import {research,findImages} from '../src/agents.js';
 import type {Research,ImageAsset} from '../src/types.js';
+import {exclusionsFrom} from '../src/novelty.js';
 const meme={name:'Котенок-рыцарь',summary:'Котенок в рыцарском образе.',usage:'Шутливая реакция на вызов.',joke:'Маленький котенок ведет себя как грозный воин.',imageKeywords:['kitten knight meme','kitten','cat'],sourceIds:['s1'],imageIds:['s1-img1','s1-img2'],evidence:[{sourceId:'s1',quote:'Котенок-рыцарь стал мемом'}]};
 const source:import('../src/types.js').Source={id:'s1',title:'Котенок-рыцарь стал мемом',excerpt:'В обзоре рассказали о котенке-рыцаре и его образе.',url:'https://example.org/meme',publishedAt:'2026-11-28T00:00:00Z',accessedAt:'2026-11-28T12:00:00Z'};
 const facts:Research={topic:'котенок-рыцарь',checkedAt:'2026-11-28',memes:[{...meme,origin:'Не подтверждено'}],sources:[source]};
@@ -49,4 +50,21 @@ it('leaves legacy facts unchanged when no image evidence was saved instead of re
  await expect(findImages(saved,{previousImages:images})).rejects.toMatchObject({code:'EDIT_IMAGE_EVIDENCE_MISSING'});
  expect(saved.memes[0]).toMatchObject({name:before.memes[0].name,summary:before.memes[0].summary});
  expect(gigaJSON).not.toHaveBeenCalled();expect(searchNews).not.toHaveBeenCalled();expect(searchWikimedia).not.toHaveBeenCalled();
+});
+it('does not ask the model to explain old memes when no unseen images remain',async()=>{
+ vi.mocked(searchNews).mockResolvedValue([source]);vi.mocked(gigaJSON).mockResolvedValueOnce({queries:['коты мемы','кот мем','cat memes']});
+ await expect(research(facts.topic,exclusionsFrom(facts,images))).rejects.toMatchObject({code:'RESEARCH_NO_NEW_MEMES'});
+ expect(gigaJSON).toHaveBeenCalledTimes(1);
+});
+it('passes only unseen image IDs to the researcher while reusing a multi-meme article',async()=>{
+ const next=structuredClone(source);next.excerpt+=' Грустный кот стал мемом.';
+ const freshImages=next.images!.map((i,index)=>({...i,id:`s1-new${index}`,title:'Грустный кот',context:'Грустный кот стал мемом.',url:`https://images.example/new-${index}.png`,sourceUrl:next.url}));
+ next.images!.push(...freshImages);
+ const freshMeme={...meme,name:'Грустный кот',summary:'Кот грустит в обычной ситуации.',imageIds:freshImages.map(i=>i.id),evidence:[{sourceId:'s1',quote:'Грустный кот стал мемом.'}]};
+ vi.mocked(searchNews).mockResolvedValue([next]);vi.mocked(gigaJSON).mockResolvedValueOnce({queries:['коты мемы','кот мем','cat memes']}).mockResolvedValueOnce({memes:[freshMeme]});
+ const result=await research(facts.topic,exclusionsFrom(facts,images));
+ expect(result.memes[0].name).toBe('Грустный кот');
+ const call=vi.mocked(gigaJSON).mock.calls[1]!;
+ expect(call[0]).toContain('ДРУГИЕ мемы/форматы');expect(call[1]).toMatchObject({topic:facts.topic,alreadyShown:[meme.name]});
+ expect((call[1] as {sources:typeof next[]}).sources[0]!.images!.map(i=>i.id)).toEqual(freshImages.map(i=>i.id));
 });
