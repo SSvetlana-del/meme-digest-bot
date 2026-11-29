@@ -61,10 +61,14 @@ export function normalizeStructured(value:unknown,schema:JSONSchema):unknown{
  }
  return value;
 }
-export function validationIssues(error:z.ZodError){return error.issues.slice(0,12).map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:typeof part==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(part)?part:'[field]').join('.')}));}
+export function validationIssues(error:z.ZodError){return error.issues.slice(0,12).map(issue=>{
+ const rule=issue.code==='custom'?issue.params?.rule:undefined;
+ const code=typeof rule==='string'&&['image_source_mismatch','image_name_mismatch','image_pair_missing','duplicate_meme'].includes(rule)?rule:issue.code;
+ return {code,path:issue.path.map(part=>typeof part==='number'?part:typeof part==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(part)?part:'[field]').join('.')};
+});}
 export function structuredTask(schema:JSONSchema):string{
  const keys=Object.keys((schema.properties??{}) as object);
- return keys.includes('memes')?'research':keys.includes('queries')?'queries':keys.includes('allowed')?'moderation':keys.includes('grounded')?'fact_check':'structured';
+ return keys.includes('isMeme')&&keys.includes('visibleText')?'image_analysis':keys.includes('memes')?'research':keys.includes('queries')?'queries':keys.includes('allowed')?'moderation':keys.includes('grounded')?'fact_check':'structured';
 }
 export async function runStructured<T>(schema:z.ZodType<T>,request:(repair?:{previous:unknown;issues:{code:string;path:string}[]},attempt?:number)=>Promise<{value:unknown;finishReason?:string}>):Promise<T>{
  const spec=z.toJSONSchema(schema) as JSONSchema;const task=structuredTask(spec);
@@ -87,5 +91,5 @@ export async function runStructured<T>(schema:z.ZodType<T>,request:(repair?:{pre
   repair={previous:typeof reply.value==='string'?reply.value.slice(0,14000):JSON.stringify(reply.value).slice(0,14000),issues};
  }
  const {ServiceError}=await import('./errors.js');
- throw new ServiceError(`GIGA_INVALID_JSON_${task.toUpperCase()}`,`Не удалось разобрать ответ Гигачата на этапе «${({research:'исследование мемов',queries:'поисковые запросы',moderation:'модерация',fact_check:'проверка фактов'} as Record<string,string>)[task]??'структурированные данные'}». Проверка фактов и картинок сохранена.`,{task,reason:lastReason,issues:lastIssues});
+ throw new ServiceError(`GIGA_INVALID_JSON_${task.toUpperCase()}`,`Не удалось разобрать ответ Гигачата на этапе «${({image_analysis:'чтение изображения',research:'исследование мемов',queries:'поисковые запросы',moderation:'модерация',fact_check:'проверка фактов'} as Record<string,string>)[task]??'структурированные данные'}». Проверка фактов и картинок сохранена.`,{task,reason:lastReason,issues:lastIssues});
 }

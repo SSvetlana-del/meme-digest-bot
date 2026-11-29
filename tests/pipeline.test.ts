@@ -5,7 +5,7 @@ import { DeliveryUncertainError } from '../src/telegram.js';
 import {ServiceError} from '../src/errors.js';
 import type { Job } from '../src/job.js';
 import type { StorePort } from '../src/store.js';
-import type { Research,ImageAsset } from '../src/types.js';
+import type { Research,ImageAsset,PreparedResearch,SourceImage } from '../src/types.js';
 import {topicKey} from '../src/topics.js';
 const research:Research={topic:'работа',checkedAt:'2026-11-28T12:00:00Z',memes:[{name:'Первый мем',summary:'Суть первого мема',origin:'Не подтверждено',usage:'Реакция на работу',imageKeywords:['one'],sourceIds:['s1']},{name:'Второй мем',summary:'Суть второго мема',origin:'Не подтверждено',usage:'Реакция на отдых',imageKeywords:['two'],sourceIds:['s2']}],sources:[{id:'s1',title:'Первый источник',url:'https://example.org/one',excerpt:'Суть',publishedAt:'2026-11-27T00:00:00Z',accessedAt:'2026-11-28T00:00:00Z'},{id:'s2',title:'Второй источник',url:'https://example.org/two',excerpt:'Суть',publishedAt:'2026-11-27T00:00:00Z',accessedAt:'2026-11-28T00:00:00Z'}]};
 const images:ImageAsset[]=['one','two'].map(title=>({title,url:`https://upload.wikimedia.org/${title}.png`,sourceUrl:`https://commons.wikimedia.org/wiki/${title}`,author:'Author',license:'CC BY-SA 4.0',contextual:true}));
@@ -36,7 +36,7 @@ function fixture(){
  const agents:AgentsPort={moderateTopic:vi.fn(async()=>({allowed:true})),research:vi.fn(async()=>research),writePost:vi.fn(async(facts:Research)=>facts.memes.map(m=>m.name+' — '+m.summary).join('\n')+'\nКакой видели вы? #мемы #обзор #сеть'),findImages:vi.fn(async(facts:Research)=>facts.memes.map(m=>{const image=facts.sources.flatMap(s=>s.images??[]).find(i=>m.imageIds?.includes(i.id))!;return {url:image.url,sourceUrl:image.sourceUrl,title:image.title,author:image.author,license:image.license,contextual:false,sourceImageId:image.id,memeName:m.name};})),downloadImage:vi.fn(async(image:ImageAsset)=>({bytes:Buffer.from(image.url),contentType:'image/png'}))};
  const bot=new Bot(store,queue,telegram),worker=new Orchestrator(store,queue,telegram,agents);
  const update=(id:number,text='работа')=>({update_id:id,message:{from:{id:42},chat:{id:42,type:'private'},text}});
- async function finish(id:string){for(let i=0;i<6;i++)await worker.step(id);}
+ async function finish(id:string){for(let i=0;i<25;i++)await worker.step(id);}
  return {store,queue,telegram,agents,bot,worker,update,finish};
 }
 describe('Durable orchestration and free quota',()=>{
@@ -215,4 +215,36 @@ it('shows the owner sanitized validation details for their latest failed attempt
 it('does not expose diagnostics to other accounts or claim to recover old missing logs',async()=>{
  const f=fixture();await f.bot.handle(f.update(1,'/debug'));expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('доступна владельцу');
  await f.store.quotaExempt(42,'Sveta_akina');f.telegram.text.mockClear();await f.bot.handle(f.update(2,'/debug'));expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('после следующего запроса');
+});
+function enableImageInspection(f:ReturnType<typeof fixture>,extra=0){
+ const prepared={topic:research.topic,checkedAt:research.checkedAt,sources:structuredClone(research.sources)};
+ for(const s of prepared.sources)for(const image of s.images??[]){image.needsVisualAnalysis=true;image.context='Картинка без подписи';}
+ for(let n=0;n<extra;n++)prepared.sources[0]!.images!.push({...prepared.sources[0]!.images![0]!,id:`extra-${n}`,url:`https://cdn.example/extra-${n}.png`});
+ f.agents.prepareResearch=vi.fn(async()=>prepared);
+ f.agents.inspectSourceImage=vi.fn(async(_topic:string,image:SourceImage)=>({...image,title:image.id==='s2-img1'?research.memes[1]!.name:research.memes[0].name,context:(image.id==='s2-img1'?research.memes[1]!.name:research.memes[0].name)+' — прочитанная сцена.',visualReview:'accepted' as const}));
+ f.agents.finishResearch=vi.fn(async (draft:PreparedResearch)=>{
+  const selected=structuredClone(research);selected.sources=draft.sources;
+  selected.memes.forEach(m=>{m.imageIds=draft.sources.filter(s=>m.sourceIds.includes(s.id)).flatMap(s=>s.images??[]).filter(i=>i.visualReview==='accepted'&&i.title===m.name).map(i=>i.id);});
+  if(selected.memes.some(m=>!m.imageIds?.length))throw new ServiceError('IMAGE_MATCH_NOT_FOUND','Подходящих картинок не нашлось.');return selected;
+ });
+ return prepared;
+}
+it('persists image reading separately and delivers a matched pair without repeating searches',async()=>{
+ const f=fixture();enableImageInspection(f);await f.bot.handle(f.update(1));
+ await f.worker.step('tg-1');expect((await f.store.get('tg-1'))?.stage).toBe('prepare');
+ await f.worker.step('tg-1');await f.worker.step('tg-1');expect((await f.store.get('tg-1'))?.inspectionIndex).toBe(1);
+ await f.finish('tg-1');expect(f.agents.prepareResearch).toHaveBeenCalledTimes(1);expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(2);expect(f.agents.finishResearch).toHaveBeenCalledTimes(1);expect(f.agents.research).not.toHaveBeenCalled();
+ expect(f.telegram.album).toHaveBeenCalledTimes(1);expect(await f.store.used(42)).toBe(1);await f.worker.step('tg-1');expect(f.telegram.album).toHaveBeenCalledTimes(1);
+});
+it('skips a rejected picture and keeps looking within the original publication',async()=>{
+ const f=fixture();enableImageInspection(f,1);vi.mocked(f.agents.inspectSourceImage!).mockResolvedValueOnce(null);
+ await f.bot.handle(f.update(1));await f.finish('tg-1');expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(3);expect(f.telegram.album).toHaveBeenCalledTimes(1);
+});
+it('bounds image inspections and preserves allowance when nothing relevant can be read',async()=>{
+ const f=fixture();enableImageInspection(f,14);vi.mocked(f.agents.inspectSourceImage!).mockResolvedValue(null);
+ await f.bot.handle(f.update(1));await f.finish('tg-1');expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(12);expect(f.telegram.album).not.toHaveBeenCalled();expect(await f.store.used(42)).toBe(0);
+});
+it('never treats a provider safety refusal as permission to try other images',async()=>{
+ const f=fixture();enableImageInspection(f);vi.mocked(f.agents.inspectSourceImage!).mockRejectedValueOnce(new ServiceError('GIGA_OUTPUT_BLOCKED_IMAGE_ANALYSIS','Гигачат отклонил картинку.'));
+ await f.bot.handle(f.update(1));await f.finish('tg-1');expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(1);expect(f.telegram.album).not.toHaveBeenCalled();expect(await f.store.used(42)).toBe(0);
 });

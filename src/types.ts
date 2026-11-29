@@ -1,6 +1,8 @@
 export interface SourceImage {
   id:string;url:string;title:string;context:string;sourceUrl:string;author:string;license:string;
+  needsVisualAnalysis?:boolean;visualReview?:'accepted'|'rejected'|'unavailable';
 }
+export interface PreparedResearch {topic:string;checkedAt:string;sources:Source[]}
 export interface Source {
   id: string;
   title: string;

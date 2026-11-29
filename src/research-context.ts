@@ -4,7 +4,7 @@ export function researchContext(input:Source[]):Source[]{
  const result:Source[]=[];let remaining=16;
  for(const source of input){
   if(result.length>=3||remaining<=0)break;
-  const images=(source.images??[]).filter(image=>image.url.length<=1200&&image.sourceUrl.length<=1200).slice(0,Math.min(8,remaining)).map(image=>({...image,title:image.title.slice(0,180),context:image.context.slice(0,650)}));
+  const images=(source.images??[]).filter(image=>image.url.length<=1200&&image.sourceUrl.length<=1200).slice(0,Math.min(8,remaining)).map(image=>({...image,title:image.title.slice(0,180),context:image.context.slice(0,image.visualReview==='accepted'?1400:650)}));
   if(!images.length)continue;
   result.push({...source,excerpt:source.excerpt.slice(0,4000),images});remaining-=images.length;
  }

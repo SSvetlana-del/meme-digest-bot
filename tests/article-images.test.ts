@@ -10,6 +10,22 @@ const fixture = `<html><head><meta property="og:image" content="https://example.
 <img data-src="/python.png" src="/pixel.gif"><p>Комикс «python private methods» (6 июня 2017 года). Автор: Daniel Stori, источник: turnoff.us, лицензия <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a></p>
 <div class="related"><img src="/diagram.jpg" alt="Unrelated language chart"></div></div></article></body></html>`;
 describe('exact image-to-meme binding', () => {
+  it('extracts actual memes from publisher article JSON instead of avatars and recommended cards',()=>{
+    const data={slug:'job-meme-battle',content:[{kind:'feature',name:'faceoff-battle',config:{contestantsType:'imgWithTitle',contestants:[{contentUrl:'https://cdn.example/01.jpg'},{contentUrl:'https://cdn.example/02.jpg'}],articleData:{author:{image:'https://cdn.example/avatar.jpg'}}}}]};
+    const html=`<main><img src="/avatar.jpg" alt="Автор статьи"><div class="recommended"><img src="/other.jpg" alt="Как закрыть ИП"></div></main><script type="application/json">${JSON.stringify(data)}</script>`;
+    const images=extractArticleImages(html,'https://publisher.example/job-meme-battle/');
+    expect(images.map(i=>i.url)).toEqual(['https://cdn.example/01.jpg','https://cdn.example/02.jpg']);expect(images.every(i=>i.needsVisualAnalysis)).toBe(true);
+    expect(extractArticleImages(html,'https://publisher.example/other-article/').some(i=>i.url==='https://cdn.example/01.jpg')).toBe(false);
+  });
+  it('never evaluates executable scripts and rejects unsafe embedded image URLs',()=>{
+    const data={slug:'article',content:[{kind:'feature',name:'faceoff-battle',config:{contestantsType:'imgWithTitle',contestants:[{contentUrl:'javascript:alert(1)'},{contentUrl:'http://cdn.example/a.jpg'},{contentUrl:'https://user:password@cdn.example/a.jpg'}]}}]};
+    const html=`<script>throw new Error('never execute')</script><script type="application/json">${JSON.stringify(data)}</script>`;
+    expect(extractArticleImages(html,'https://publisher.example/article/')).toEqual([]);
+  });
+  it('marks repeated or captionless image descriptions for reading rather than inventing scenes',()=>{
+    const html='<article><figure><img src="/1.jpg" alt="Общее вступление про работу"></figure><figure><img src="/2.jpg" alt="Общее вступление про работу"></figure></article>';
+    const images=extractArticleImages(html,pageURL);expect(images).toHaveLength(2);expect(images.every(i=>i.needsVisualAnalysis)).toBe(true);
+  });
   it('extracts the actual article images and binds each to its own joke and original link', () => {
     const images = extractArticleImages(fixture, pageURL);
     expect(images).toHaveLength(2);

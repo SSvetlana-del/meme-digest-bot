@@ -1,7 +1,7 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {z} from 'zod';
 const {http}=vi.hoisted(()=>({http:vi.fn()}));
-vi.mock('undici',()=>({fetch:http,Agent:class{},EnvHttpProxyAgent:class{}}));
+vi.mock('undici',()=>({fetch:http,Agent:class{},EnvHttpProxyAgent:class{},FormData:globalThis.FormData}));
 const oauth=()=>Response.json({access_token:'fake-access-token',expires_at:Date.now()+3600000});
 const reply=(args:unknown,finish='function_call')=>Response.json({choices:[{message:{role:'assistant',content:'',function_call:{name:'provide_result',arguments:args}},finish_reason:finish}]});
 beforeEach(()=>{vi.resetModules();http.mockReset();vi.stubEnv('GIGACHAT_CREDENTIALS','fake-authorization-key');});
@@ -93,4 +93,29 @@ it('shares its one timeout retry across function fallback and JSON repair instea
  const {gigaJSON}=await import('../src/gigachat.js');
  await expect(gigaJSON('Research',{},z.object({allowed:z.boolean()}),'research_sources',notify)).rejects.toMatchObject({code:'GIGA_COMPLETION_TIMEOUT_RESEARCH_SOURCES'});
  expect(http).toHaveBeenCalledTimes(5);expect(notify).toHaveBeenCalledTimes(1);
+});
+it('uploads one ready image, reads it through attachments with the configured model, and deletes the temporary file',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({id:'file-123'})).mockResolvedValueOnce(Response.json({choices:[{message:{content:'{"name":"Ожидание HR"}'},finish_reason:'stop'}]})).mockResolvedValueOnce(Response.json({deleted:true}));
+ const {gigaImageJSON}=await import('../src/gigachat.js');
+ expect(await gigaImageJSON('Read the image',{topic:'поиск работы'},z.object({name:z.string()}),{bytes:new Uint8Array([1,2]),contentType:'image/jpeg'})).toEqual({name:'Ожидание HR'});
+ const form=http.mock.calls[1]![1].body as FormData;expect(form.get('purpose')).toBe('general');expect(form.get('file')).toBeInstanceOf(Blob);
+ const body=JSON.parse(http.mock.calls[2]![1].body);expect(body.messages[1].attachments).toEqual(['file-123']);expect(body.model).toBe('GigaChat');expect(body.function_call).toBe('none');expect(body).not.toHaveProperty('functions');
+ expect(http.mock.calls[3]![0]).toMatch(/\/files\/file-123\/delete$/);expect(http.mock.calls[3]![1].method).toBe('POST');
+});
+it('deletes an uploaded image after a provider safety refusal without accepting or retrying it',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({id:'file-123'})).mockResolvedValueOnce(reply({},'blacklist')).mockResolvedValueOnce(Response.json({deleted:true}));
+ const {gigaImageJSON}=await import('../src/gigachat.js');
+ await expect(gigaImageJSON('Read',{},z.object({name:z.string()}),{bytes:new Uint8Array([1]),contentType:'image/png'})).rejects.toMatchObject({code:'GIGA_OUTPUT_BLOCKED_IMAGE_ANALYSIS'});
+ expect(http).toHaveBeenCalledTimes(4);expect(http.mock.calls[3]![0]).toMatch(/\/delete$/);
+});
+it('does not silently upgrade the model when it rejects image input',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({id:'file-123'})).mockResolvedValueOnce(Response.json({}, {status:422})).mockResolvedValueOnce(Response.json({}, {status:422})).mockResolvedValueOnce(Response.json({deleted:true}));
+ const {gigaImageJSON}=await import('../src/gigachat.js');
+ await expect(gigaImageJSON('Read',{},z.object({name:z.string()}),{bytes:new Uint8Array([1]),contentType:'image/png'})).rejects.toMatchObject({code:'GIGA_IMAGE_REQUEST_REJECTED'});
+ expect(http.mock.calls.slice(2,4).map(call=>JSON.parse(call[1].body).model)).toEqual(['GigaChat','GigaChat']);expect(http.mock.calls[4]![0]).toMatch(/\/delete$/);
+});
+it('uploads through the compatible official host after 404 and keeps file use and cleanup on that host',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({}, {status:404})).mockResolvedValueOnce(Response.json({id:'file-123'})).mockResolvedValueOnce(Response.json({choices:[{message:{content:'{"name":"Мем"}'},finish_reason:'stop'}]})).mockResolvedValueOnce(Response.json({deleted:true}));
+ const {gigaImageJSON}=await import('../src/gigachat.js');await expect(gigaImageJSON('Read',{},z.object({name:z.string()}),{bytes:new Uint8Array([1]),contentType:'image/jpeg'})).resolves.toEqual({name:'Мем'});
+ expect(http.mock.calls.slice(2).every(call=>String(call[0]).startsWith('https://gigachat.devices.sberbank.ru/api/v1/'))).toBe(true);
 });

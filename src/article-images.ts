@@ -1,6 +1,7 @@
 import { load, type CheerioAPI } from 'cheerio';
 import type { SourceImage } from './types.js';
 import type { ArticleFetcher } from './articles.js';
+import {embeddedArticleImages} from './embedded-images.js';
 
 function compact(value: string): string { return value.replace(/\s+/g, ' ').trim(); }
 function httpsURL(value: string | undefined, pageURL: string): string | undefined {
@@ -28,6 +29,7 @@ function contextualLicense($: CheerioAPI, fragments: ReturnType<CheerioAPI>[]): 
 /** Extract only images inside the article body and bind each to its own local caption/paragraph. */
 export function extractArticleImages(html: string, pageURL: string): SourceImage[] {
   const $ = load(html);
+  const embedded=embeddedArticleImages($,pageURL);if(embedded.length)return embedded;
   let root = $('[itemprop="articleBody"]').first();
   if (!root.length) root = $('.article__body,.article-content,.post-content,.tm-article-body,.entry-content').first();
   if (!root.length) root = $('article').first();
@@ -37,6 +39,7 @@ export function extractArticleImages(html: string, pageURL: string): SourceImage
   const images: SourceImage[] = []; const seen = new Set<string>();
   root.find('img').each((_, element) => {
     const image = $(element);
+    if(image.parents().toArray().some(parent=>/avatar|userpic|comments?|related|recommend/i.test($(parent).attr('class')||'')))return;
     if (image.closest('nav,header,footer,aside,.avatar,.social,.logo').length) return;
     const metadata = [image.attr('alt'), image.attr('title'), image.attr('class')].join(' ');
     if (/avatar|(?:^|[\s/_-])logo(?:[\s/_.-]|$)|tracking|spacer|pixel|badge|social-icon|advert/i.test(metadata)) return;
@@ -47,7 +50,7 @@ export function extractArticleImages(html: string, pageURL: string): SourceImage
     const linkedFile = image.closest('a').attr('href');
     const raw = linkedFile && /\.(?:jpe?g|png|webp)(?:\?|$)/i.test(linkedFile) ? linkedFile
       : image.attr('data-original') || image.attr('data-src') || largeSource || image.attr('src');
-    const url = httpsURL(raw, pageURL); if (!url || seen.has(url) || /(?:^|[\/_-])(?:logo|avatar|pixel|spacer)(?:[\/_.-]|$)/i.test(new URL(url).pathname)) return;
+    const url = httpsURL(raw, pageURL); if (!url || seen.has(url) || /(?:^|[\/_-])(?:logo|avatar|userpic|pixel|spacer)(?:[\/_.-]|$)/i.test(new URL(url).pathname)) return;
     const figure = image.closest('figure');
     const block = figure.length ? figure : image.closest('p,picture').length ? image.closest('p,picture') : image;
     const previous = block.prevAll('p,h2,h3,h4,blockquote').first();
@@ -89,6 +92,8 @@ export function extractArticleImages(html: string, pageURL: string): SourceImage
     seen.add(url);
     images.push({ id: `img${images.length + 1}`, url, title, context, sourceUrl: originalURL || pageURL, author: author.slice(0, 140), license: license || 'Не указана' });
   });
+  const counts=new Map<string,number>();for(const image of images)counts.set(image.context,(counts.get(image.context)??0)+1);
+  for(const image of images)if((counts.get(image.context)??0)>1||image.context.trim()===image.title.trim())image.needsVisualAnalysis=true;
   return images.slice(0, 16);
 }
 /** Resolve exact linked originals without keyword search; never substitute another meme or image. */

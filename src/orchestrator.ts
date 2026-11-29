@@ -4,7 +4,7 @@ import type { StorePort } from './store.js';
 import type { QueuePort } from './queue.js';
 import type { TelegramPort } from './telegram.js';
 import { DeliveryUncertainError, TelegramError } from './telegram.js';
-import type { Research, ImageAsset, ImageEditOptions,ResearchExclusions,ResearchProgress } from './types.js';
+import type { Research, ImageAsset, ImageEditOptions,ResearchExclusions,ResearchProgress,PreparedResearch,SourceImage } from './types.js';
 import { failureDetails,ServiceError } from './errors.js';
 import {editKind} from './edit-intent.js';
 import { imageCreditSummary } from './presentation.js';
@@ -15,6 +15,9 @@ import {cleanEditorialText} from './plain-text.js';
 export interface AgentsPort {
  moderateTopic(topic:string):Promise<{allowed:boolean;reason?:string}>;
  research(topic:string,exclusions?:ResearchExclusions,progress?:ResearchProgress):Promise<Research>;
+ prepareResearch?(topic:string,exclusions?:ResearchExclusions,progress?:ResearchProgress):Promise<PreparedResearch>;
+ finishResearch?(prepared:PreparedResearch,exclusions?:ResearchExclusions,progress?:ResearchProgress):Promise<Research>;
+ inspectSourceImage?(topic:string,image:SourceImage):Promise<SourceImage|null>;
  writePost(research:Research,revision?:string,previous?:string):Promise<string>;
  findImages(research:Research,edit?:ImageEditOptions):Promise<ImageAsset[]>;
  downloadImage(image:ImageAsset):Promise<{bytes:Uint8Array;contentType:string}>;
@@ -29,6 +32,8 @@ export class Orchestrator {
   try {
    const job=await this.store.get(id);if(!job||['done','failed','uncertain'].includes(job.stage))return;
    const kind=job.mode==='edit'?(job.editKind??editKind(job.revision??'')):undefined;
+   const staged=Boolean(this.agents.prepareResearch&&this.agents.finishResearch&&this.agents.inspectSourceImage);
+   if(staged&&job.stage==='research'&&!job.preparedResearch&&job.mode!=='edit')job.stage='prepare';
    // Old queued edit jobs are also routed without invoking research or the copywriter.
    if(kind==='images'&&['research','write'].includes(job.stage))job.stage='images';
    if(kind==='images')job.post=job.previousPost??job.post;
@@ -43,11 +48,31 @@ export class Orchestrator {
      await this.status(job,'Проверяю тему…');
      const decision=await this.agents.moderateTopic(job.mode==='edit'?`${job.topic}\nПравка: ${job.revision}`:job.topic);
      if(!decision.allowed){await this.store.fail(job);await this.status(job,'Не могу подготовить пост на эту тему. Темы 18+, наркотики и другой запрещенный контент не поддерживаются. Бесплатная попытка сохранена.');return;}
-     job.stage=kind==='images'?'images':job.mode==='edit'&&hasImageEvidence(job.research)?'write':'research';
+     job.stage=kind==='images'?'images':job.mode==='edit'&&hasImageEvidence(job.research)?'write':staged?'prepare':'research';
+    }else if(job.stage==='prepare'){
+     await this.status(job,job.mode==='again'?'Ищу другие мемы на ту же тему…':'Ресерчер ищет свежие упоминания мемов и проверяет источники…');
+     job.preparedResearch=await this.agents.prepareResearch!(job.topic,job.exclusions,message=>this.status(job,message));
+     job.inspectionIndex=0;job.stage='inspect';
+    }else if(job.stage==='inspect'){
+     if(!job.preparedResearch)throw new Error('Prepared sources checkpoint missing');
+     const images=job.preparedResearch.sources.flatMap(s=>s.images??[]);
+     const accepted=()=>new Set(images.filter(i=>!i.needsVisualAnalysis||i.visualReview==='accepted').map(i=>i.url)).size;
+     const pending=images.filter(i=>i.needsVisualAnalysis&&!i.visualReview);
+     const count=job.inspectionIndex??0;
+     if(accepted()>=2||!pending.length||count>=12){job.stage='research';}
+     else{
+      if(count===0)await this.status(job,'У картинок мало подписей на странице. Читаю сами изображения, чтобы объяснение совпадало с мемами…');
+      else if(count%3===0)await this.status(job,`Проверено картинок: ${count}. Продолжаю искать подходящие по теме…`);
+      const image=pending[0]!;
+      const inspected=await this.agents.inspectSourceImage!(job.topic,image);
+      if(inspected)Object.assign(image,inspected);else image.visualReview='rejected';
+      job.inspectionIndex=count+1;
+      job.stage=accepted()>=2||job.inspectionIndex>=12||pending.length===1?'research':'inspect';
+     }
     }else if(job.stage==='research'){
      await this.status(job,job.mode==='again'?'Ищу другие мемы на ту же тему, исключая уже показанные…':'Ресерчер ищет свежие упоминания мемов и проверяет источники…');
      const requestTopic=job.mode==='edit'&&job.research?`${job.topic}. При наличии подтвержденных картинок приоритет этим мемам: ${job.research.memes.map(m=>m.name).join(', ')}`:job.topic;
-     job.research=await this.agents.research(requestTopic,job.mode==='again'?job.exclusions:undefined,message=>this.status(job,message));
+     job.research=job.preparedResearch&&this.agents.finishResearch?await this.agents.finishResearch(job.preparedResearch,job.exclusions,message=>this.status(job,message)):await this.agents.research(requestTopic,job.mode==='again'?job.exclusions:undefined,message=>this.status(job,message));
      assertNovelResearch(job.research,job.exclusions);job.stage=next[job.stage]!;
     }else if(job.stage==='write'){
      if(!job.research)throw new Error('Research checkpoint missing');
