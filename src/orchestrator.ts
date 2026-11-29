@@ -87,6 +87,8 @@ export class Orchestrator {
    }catch(error){
     const failure=failureDetails(error,job.stage);
     job.error=failure.code;
+    job.failedStage=job.stage;
+    if(error instanceof ServiceError&&error.diagnostics)job.errorDiagnostics=error.diagnostics;
     console.error('Job stage failed',{stage:job.stage,code:failure.code});
     if(job.stage==='sending'){
      if(job.messageIds?.length===2)throw error; // Redis outage: queue retries settlement using receipt.

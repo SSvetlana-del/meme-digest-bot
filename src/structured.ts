@@ -68,7 +68,7 @@ export function structuredTask(schema:JSONSchema):string{
 }
 export async function runStructured<T>(schema:z.ZodType<T>,request:(repair?:{previous:unknown;issues:{code:string;path:string}[]},attempt?:number)=>Promise<{value:unknown;finishReason?:string}>):Promise<T>{
  const spec=z.toJSONSchema(schema) as JSONSchema;const task=structuredTask(spec);
- let repair:Parameters<typeof request>[0];let lastReason='json_syntax';
+ let repair:Parameters<typeof request>[0];let lastReason='json_syntax';let lastIssues:{code:string;path:string}[]=[];
  for(let attempt=0;attempt<2;attempt++){
   const reply=await request(repair,attempt);
   if(reply.finishReason==='blacklist')throw new Error('Structured output blocked by provider');
@@ -81,10 +81,11 @@ export async function runStructured<T>(schema:z.ZodType<T>,request:(repair?:{pre
    issues=validationIssues(parsed.error);lastReason='schema';
   }catch{if(lastReason!=='truncated')lastReason='json_syntax';}
   if(!issues.length)issues=[{code:lastReason,path:''}];
+  lastIssues=issues;
   console.warn('Structured reply rejected',{task,attempt:attempt+1,reason:lastReason,issues,finishReason:reply.finishReason??'unknown'});
   // Repair the exact failed result, not an unrelated repeat of the original prompt.
   repair={previous:typeof reply.value==='string'?reply.value.slice(0,14000):JSON.stringify(reply.value).slice(0,14000),issues};
  }
  const {ServiceError}=await import('./errors.js');
- throw new ServiceError(`GIGA_INVALID_JSON_${task.toUpperCase()}`,`Не удалось разобрать ответ Гигачата на этапе «${({research:'исследование мемов',queries:'поисковые запросы',moderation:'модерация',fact_check:'проверка фактов'} as Record<string,string>)[task]??'структурированные данные'}». Проверка фактов и картинок сохранена.`);
+ throw new ServiceError(`GIGA_INVALID_JSON_${task.toUpperCase()}`,`Не удалось разобрать ответ Гигачата на этапе «${({research:'исследование мемов',queries:'поисковые запросы',moderation:'модерация',fact_check:'проверка фактов'} as Record<string,string>)[task]??'структурированные данные'}». Проверка фактов и картинок сохранена.`,{task,reason:lastReason,issues:lastIssues});
 }

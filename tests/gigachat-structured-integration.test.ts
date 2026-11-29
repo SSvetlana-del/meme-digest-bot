@@ -12,6 +12,29 @@ it('requests real API function arguments instead of relying solely on prose JSON
  expect(await gigaJSON('Модерация',{topic:'кот'},z.object({allowed:z.boolean()}))).toEqual({allowed:true});
  const body=JSON.parse(http.mock.calls[1]![1].body);expect(body.function_call).toEqual({name:'provide_result'});expect(body.functions).toHaveLength(1);expect(body.functions[0].parameters.properties.allowed.type).toBe('boolean');expect(body.functions[0].parameters).not.toHaveProperty('$schema');
 });
+it('requests the full native JSON schema for research, including lengths, array limits and exact IDs',async()=>{
+ const value={memes:[{name:'Котёнок',imageIds:['s1-img1']}]};
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({choices:[{message:{content:JSON.stringify(value)},finish_reason:'stop'}]}));
+ const {gigaJSON}=await import('../src/gigachat.js');
+ const schema=z.object({memes:z.array(z.object({name:z.string().min(2).max(120),imageIds:z.array(z.enum(['s1-img1','s1-img2'])).min(1).max(2)})).min(1).max(2)});
+ expect(await gigaJSON('Research',{},schema,'research_sources')).toEqual(value);
+ const body=JSON.parse(http.mock.calls[1]![1].body);
+ expect(body.function_call).toBe('none');expect(body).not.toHaveProperty('functions');
+ expect(body.response_format).toMatchObject({type:'json_schema',strict:true,schema:{properties:{memes:{minItems:1,maxItems:2,items:{properties:{name:{minLength:2,maxLength:120},imageIds:{minItems:1,maxItems:2,items:{enum:['s1-img1','s1-img2']}}}}}}}});
+});
+it('uses a single compatible function fallback if native research schema is rejected',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({}, {status:422})).mockResolvedValueOnce(reply({memes:[]}));
+ const {gigaJSON}=await import('../src/gigachat.js');
+ expect(await gigaJSON('Research',{},z.object({memes:z.array(z.string())}),'research_sources')).toEqual({memes:[]});
+ expect(JSON.parse(http.mock.calls[1]![1].body).response_format.type).toBe('json_schema');
+ expect(JSON.parse(http.mock.calls[2]![1].body).function_call).toEqual({name:'provide_result'});
+});
+it('does not cycle between incompatible formats during JSON repair',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({}, {status:422})).mockResolvedValueOnce(reply({memes:null})).mockResolvedValueOnce(Response.json({}, {status:422}));
+ const {gigaJSON}=await import('../src/gigachat.js');
+ await expect(gigaJSON('Research',{},z.object({memes:z.array(z.string())}),'research_sources')).rejects.toMatchObject({code:'GIGA_COMPLETION_HTTP_422'});
+ expect(http).toHaveBeenCalledTimes(4);
+});
 it('supports JSON-string function arguments and does not turn explicit false into true',async()=>{
  http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(reply('{"allowed":"false"}'));
  const {gigaJSON}=await import('../src/gigachat.js');expect(await gigaJSON('Модерация',{},z.object({allowed:z.boolean()}))).toEqual({allowed:false});

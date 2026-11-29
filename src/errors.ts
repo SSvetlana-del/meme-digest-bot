@@ -1,5 +1,6 @@
+export interface FailureDiagnostics {task:string;reason:string;issues:{code:string;path:string}[]}
 export class ServiceError extends Error {
- constructor(public code:string,public hint:string){super(hint);this.name='ServiceError';}
+ constructor(public code:string,public hint:string,public diagnostics?:FailureDiagnostics){super(hint);this.name='ServiceError';}
 }
 export function networkCode(error:unknown):string {
  const seen=new Set<unknown>();let current=error;

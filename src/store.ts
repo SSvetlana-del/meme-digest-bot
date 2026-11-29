@@ -10,6 +10,7 @@ export interface StorePort {
  last(user:number):Promise<Job|null>;used(user:number):Promise<number>;
  rerollsUsed(user:number):Promise<number>;topic(user:number,topic:string):Promise<Job|null>;
  quotaExempt(user:number,username?:string):Promise<boolean>;
+ lastAttempt(user:number):Promise<Job|null>;
  editing(user:number,value?:boolean):Promise<boolean>;
 }
 const BEGIN=`
@@ -22,6 +23,7 @@ if ARGV[3]=='new' and tonumber(redis.call('GET',KEYS[3]) or '0')>=2 then return 
 end
 redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[4])
 redis.call('SET',KEYS[2],ARGV[2],'EX',3600)
+redis.call('SET',KEYS[6],ARGV[2],'EX',ARGV[4])
 return 'started'`;
 const COMPLETE=`
 local raw=redis.call('GET',KEYS[1]); if not raw then return 0 end
@@ -36,7 +38,7 @@ return 1`;
 export class Store implements StorePort {
  private redis:Redis;
  constructor(redis?:Redis){this.redis=redis??new Redis({url:config().UPSTASH_REDIS_REST_URL,token:config().UPSTASH_REDIS_REST_TOKEN});}
- async begin(job:Job){const exempt=await this.quotaExempt(job.userId);return await this.redis.eval(BEGIN,[`job:${job.id}`,`active:${job.userId}`,`used:${job.userId}`,`rerolls:${job.userId}`,`topics:${job.userId}`],[JSON.stringify(job),job.id,job.mode,RETENTION_SECONDS,topicKey(job.topic),exempt?'1':'0']) as Awaited<ReturnType<StorePort['begin']>>;}
+ async begin(job:Job){const exempt=await this.quotaExempt(job.userId);return await this.redis.eval(BEGIN,[`job:${job.id}`,`active:${job.userId}`,`used:${job.userId}`,`rerolls:${job.userId}`,`topics:${job.userId}`,`last-attempt:${job.userId}`],[JSON.stringify(job),job.id,job.mode,RETENTION_SECONDS,topicKey(job.topic),exempt?'1':'0']) as Awaited<ReturnType<StorePort['begin']>>;}
  async get(id:string){return this.redis.get<Job>(`job:${id}`);}
  async save(job:Job){await this.redis.set(`job:${job.id}`,job,{ex:RETENTION_SECONDS});}
  async lock(id:string,token:string){return (await this.redis.set(`lock:${id}`,token,{nx:true,ex:310}))==='OK';}
@@ -48,6 +50,7 @@ export class Store implements StorePort {
   if(!uncertain)await this.redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",[`active:${job.userId}`],[job.id]);
  }
  async last(user:number){const id=await this.redis.get<string>(`last:${user}`);return id?this.get(id):null;}
+ async lastAttempt(user:number){const id=await this.redis.get<string>(`last-attempt:${user}`);return id?this.get(id):null;}
  async used(user:number){return Number(await this.redis.get<number>(`used:${user}`)??0);}
  async rerollsUsed(user:number){return Number(await this.redis.get<number>(`rerolls:${user}`)??0);}
  async quotaExempt(user:number,username?:string){

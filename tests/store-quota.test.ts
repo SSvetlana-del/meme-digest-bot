@@ -65,3 +65,9 @@ it('does not transfer access when the username changes hands and does not trust 
  expect(await store.quotaExempt(42,'new_username')).toBe(true);expect(await store.quotaExempt(43,'Sveta_akina')).toBe(false);
  const other={...job(1),userId:43,chatId:43};await client.set('used:43','2');expect(await store.begin(other)).toBe('limit');
 });
+it('retains the latest failed attempt for diagnosis while preserving the last successful post',async()=>{
+ const initial=job(1);await store.begin(initial);await store.complete(initial);
+ const failed=job(2);await store.begin(failed);await store.fail({...failed,error:'GIGA_INVALID_JSON_RESEARCH',failedStage:'research',errorDiagnostics:{task:'research',reason:'schema',issues:[{path:'memes.0.summary',code:'too_small'}]}});
+ expect((await store.last(42))?.id).toBe(initial.id);expect((await store.lastAttempt(42))?.errorDiagnostics?.issues).toEqual([{path:'memes.0.summary',code:'too_small'}]);
+ expect(await store.lastAttempt(43)).toBeNull();expect(await client.ttl('last-attempt:42')).toBeGreaterThan(0);
+});

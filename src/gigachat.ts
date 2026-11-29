@@ -67,7 +67,10 @@ export async function gigaText(system:string,input:unknown):Promise<string>{
 export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T>,operation?:ResearchOperation,onTimeoutRetry?:()=>Promise<void>):Promise<T>{
  const spec=z.toJSONSchema(schema) as JSONSchema;
  const budget:GigaRequestBudget={deadline:Date.now()+(operation==='research_sources'?150000:operation==='research_queries'?60000:70000),timeoutMs:operation==='research_sources'?65000:35000,timeoutRetriesLeft:operation?1:0,onTimeoutRetry};
- let mode:'function'|'json_schema'='function';
+ // Research has nested enums, lengths and arrays: pass its complete schema to
+ // native structured output first, rather than dropping constraints for function parameters.
+ let mode:'function'|'json_schema'=operation==='research_sources'?'json_schema':'function';
+ let compatibilityFallbackUsed=false;
  return runStructured(schema,async(repair,attempt)=>{
   const instructions=system+(mode==='function'?'\nВерни результат через функцию provide_result. Это только контейнер структурированных данных, внешние действия не выполняются.':'\nВерни только JSON по заданной схеме.')+(repair?'\nИсправь конкретные ошибки из validationIssues, сохрани проверенные факты, не выдумывай новые поля или источники.':'');
   const payload=repair?{originalInput:input,previousOutput:repair.previous,validationIssues:repair.issues,validationSchema:spec}:input;
@@ -77,8 +80,10 @@ export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T
   let reply;
   try{reply=await complete(instructions,payload,options(),budget);}
   catch(error){
-   if(mode==='function'&&error instanceof ServiceError&&['GIGA_COMPLETION_HTTP_400','GIGA_COMPLETION_HTTP_422'].includes(error.code)){
-    mode='json_schema';reply=await complete(system+'\nВерни только JSON по заданной схеме.',payload,options(),budget);
+   if(!compatibilityFallbackUsed&&error instanceof ServiceError&&['GIGA_COMPLETION_HTTP_400','GIGA_COMPLETION_HTTP_422'].includes(error.code)){
+    compatibilityFallbackUsed=true;mode=mode==='function'?'json_schema':'function';
+    const format=mode==='function'?'\nВерни результат через функцию provide_result.':'\nВерни только JSON по заданной схеме.';
+    reply=await complete(system+format,payload,options(),budget);
    }else throw error;
   }
   if(reply.finish_reason==='blacklist')throw blocked(reply,operation);

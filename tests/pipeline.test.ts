@@ -14,8 +14,8 @@ for(const [i,meme] of research.memes.entries()){
  research.sources[i]!.images=[{id:asset.sourceImageId,url:asset.url,title:asset.title,context:meme.name+': '+meme.summary,sourceUrl:asset.sourceUrl,author:asset.author,license:asset.license}];
 }
 class MemoryStore implements StorePort {
- jobs=new Map<string,Job>();counts=new Map<number,number>();rerolls=new Map<number,number>();topicIds=new Map<string,string>();active=new Map<number,string>();lastIds=new Map<number,string>();edits=new Set<number>();locks=new Set<string>();owner:number|null=null;
- async begin(j:Job){const exempt=await this.quotaExempt(j.userId);if(this.jobs.has(j.id))return 'duplicate' as const;if(this.active.has(j.userId))return 'busy' as const;if(!exempt&&j.mode==='again'&&(this.rerolls.get(j.userId)??0)>=1)return 'reroll_limit' as const;if(!exempt&&j.mode==='new'&&this.topicIds.has(`${j.userId}:${topicKey(j.topic)}`))return 'same_topic' as const;if(!exempt&&j.mode==='new'&&(this.counts.get(j.userId)??0)>=2)return 'limit' as const;this.jobs.set(j.id,structuredClone(j));this.active.set(j.userId,j.id);return 'started' as const;}
+ jobs=new Map<string,Job>();counts=new Map<number,number>();rerolls=new Map<number,number>();topicIds=new Map<string,string>();active=new Map<number,string>();lastIds=new Map<number,string>();edits=new Set<number>();locks=new Set<string>();owner:number|null=null;attemptIds=new Map<number,string>();
+ async begin(j:Job){const exempt=await this.quotaExempt(j.userId);if(this.jobs.has(j.id))return 'duplicate' as const;if(this.active.has(j.userId))return 'busy' as const;if(!exempt&&j.mode==='again'&&(this.rerolls.get(j.userId)??0)>=1)return 'reroll_limit' as const;if(!exempt&&j.mode==='new'&&this.topicIds.has(`${j.userId}:${topicKey(j.topic)}`))return 'same_topic' as const;if(!exempt&&j.mode==='new'&&(this.counts.get(j.userId)??0)>=2)return 'limit' as const;this.jobs.set(j.id,structuredClone(j));this.attemptIds.set(j.userId,j.id);this.active.set(j.userId,j.id);return 'started' as const;}
  async get(id:string){return structuredClone(this.jobs.get(id)??null);}
  async save(j:Job){this.jobs.set(j.id,structuredClone(j));}
  async lock(id:string,_token:string){if(this.locks.has(id))return false;this.locks.add(id);return true;}
@@ -23,6 +23,7 @@ class MemoryStore implements StorePort {
  async complete(j:Job){if(this.jobs.get(j.id)?.stage==='done')return;await this.save({...j,stage:'done'});if(j.mode==='new')this.counts.set(j.userId,await this.used(j.userId)+1);if(j.mode==='again')this.rerolls.set(j.userId,await this.rerollsUsed(j.userId)+1);if(j.mode==='new'||j.mode==='again')this.topicIds.set(`${j.userId}:${topicKey(j.topic)}`,j.id);this.lastIds.set(j.userId,j.id);this.active.delete(j.userId);}
  async fail(j:Job,uncertain=false){await this.save({...j,stage:uncertain?'uncertain':'failed'});if(!uncertain)this.active.delete(j.userId);}
  async last(user:number){const id=this.lastIds.get(user);return id?this.get(id):null;}
+ async lastAttempt(user:number){const id=this.attemptIds.get(user);return id?this.get(id):null;}
  async used(user:number){return this.counts.get(user)??0;}
  async rerollsUsed(user:number){return this.rerolls.get(user)??0;}
  async topic(user:number,topic:string){const id=this.topicIds.get(`${user}:${topicKey(topic)}`);return id?this.get(id):null;}
@@ -203,4 +204,15 @@ it('recognizes the actual Telegram username and shows unlimited status despite u
 });
 it('does not grant unlimited access from a username typed in a message',async()=>{
  const f=fixture();f.store.counts.set(42,2);await f.bot.handle(f.update(1,'@Sveta_akina'));expect(await f.store.get('tg-1')).toBeNull();expect(f.store.owner).toBeNull();
+});
+it('shows the owner sanitized validation details for their latest failed attempt without quota or provider calls',async()=>{
+ const f=fixture();await f.store.quotaExempt(42,'Sveta_akina');
+ vi.mocked(f.agents.research).mockRejectedValueOnce(new ServiceError('GIGA_INVALID_JSON_RESEARCH','Не удалось разобрать ответ.',{task:'research',reason:'schema',issues:[{path:'memes.0.imageIds',code:'invalid_type'}]}));
+ await f.bot.handle(f.update(1));await f.finish('tg-1');f.telegram.text.mockClear();await f.bot.handle(f.update(2,'/debug'));
+ const output=JSON.stringify(f.telegram.text.mock.calls);expect(output).toContain('memes.0.imageIds');expect(output).toContain('invalid_type');expect(output).toContain('Этап: research');
+ expect(f.agents.research).toHaveBeenCalledTimes(1);expect(await f.store.used(42)).toBe(0);expect(await f.store.rerollsUsed(42)).toBe(0);
+});
+it('does not expose diagnostics to other accounts or claim to recover old missing logs',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1,'/debug'));expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('доступна владельцу');
+ await f.store.quotaExempt(42,'Sveta_akina');f.telegram.text.mockClear();await f.bot.handle(f.update(2,'/debug'));expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('после следующего запроса');
 });
