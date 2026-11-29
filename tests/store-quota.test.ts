@@ -10,7 +10,11 @@ const jsonShim=`local cjson={decode=function(raw) return {stage=string.match(raw
 const adapter={
  eval:(script:string,keys:string[],args:(string|number)[])=>client.eval(jsonShim+script,keys.length,...keys,...args),
  get:async(key:string)=>{const value=await client.get(key);if(value===null)return null;try{return JSON.parse(value);}catch{return value;}},
- set:(key:string,value:unknown,opts:{ex:number;nx?:boolean})=>opts.nx?client.set(key,typeof value==='string'?value:JSON.stringify(value),'EX',opts.ex,'NX'):client.set(key,typeof value==='string'?value:JSON.stringify(value),'EX',opts.ex),
+ set:(key:string,value:unknown,opts:{ex?:number;nx?:boolean})=>{
+  const text=typeof value==='string'?value:JSON.stringify(value);
+  if(opts.ex)return opts.nx?client.set(key,text,'EX',opts.ex,'NX'):client.set(key,text,'EX',opts.ex);
+  return opts.nx?client.set(key,text,'NX'):client.set(key,text);
+ },
  hget:(key:string,field:string)=>client.hget(key,field),del:(key:string)=>client.del(key),
 };
 const store=new Store(adapter as unknown as Redis);
@@ -45,4 +49,19 @@ it('keeps existing topic counters and grants the new single reroll allowance wit
  await client.set('used:42','2');
  const j=job(1,'again','старая тема');expect(await store.rerollsUsed(42)).toBe(0);expect(await store.begin(j)).toBe('started');await store.complete(j);
  expect(await store.used(42)).toBe(2);expect(await store.rerollsUsed(42)).toBe(1);
+});
+it('pins the verified owner ID and bypasses both quotas without bypassing the active job lock',async()=>{
+ expect(await store.quotaExempt(42,'Sveta_akina')).toBe(true);
+ await client.set('used:42','20');await client.set('rerolls:42','20');
+ const j=job(1);expect(await store.begin(j)).toBe('started');
+ expect(await store.begin(job(2))).toBe('busy');expect(await store.begin(j)).toBe('duplicate');await store.complete(j);
+ expect(await store.begin(job(3,'new',j.topic))).toBe('started');await store.complete(job(3,'new',j.topic));
+ expect(await store.begin(job(4,'again',j.topic))).toBe('started');
+ expect(await client.ttl('quota-exempt:sveta_akina')).toBe(-1);
+});
+it('does not transfer access when the username changes hands and does not trust text or lookalikes',async()=>{
+ expect(await store.quotaExempt(43,'sveta_akina_fake')).toBe(false);expect(await store.quotaExempt(43)).toBe(false);
+ expect(await store.quotaExempt(42,'Sveta_akina')).toBe(true);
+ expect(await store.quotaExempt(42,'new_username')).toBe(true);expect(await store.quotaExempt(43,'Sveta_akina')).toBe(false);
+ const other={...job(1),userId:43,chatId:43};await client.set('used:43','2');expect(await store.begin(other)).toBe('limit');
 });

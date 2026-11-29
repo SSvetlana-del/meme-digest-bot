@@ -174,3 +174,7 @@ npm run jobs:resolve -- tg-НОМЕР_UPDATE not-sent
 - [Vercel Function duration](https://vercel.com/docs/functions/configuring-functions/duration)
 - [QStash signature verification](https://upstash.com/docs/qstash/howto/signature)
 - [Wikimedia imageinfo](https://www.mediawiki.org/wiki/API:Imageinfo)
+
+### Исключение из лимита
+
+Для `@Sveta_akina` сняты ограничения на число тем и дополнительных подборок. Username берётся только из `from.username` проверенного Telegram webhook (в том числе callback), при первом совпадении через Redis `SET NX` навсегда закрепляется числовой ID в `quota-exempt:sveta_akina`. Следующие обращения сверяются с ID: переименование аккаунта сохраняет доступ, передача username другому аккаунту его не передаёт. `/status` показывает безлимитный доступ. Счётчики остальных пользователей, сериализация активного задания, дедупликация и модерация сохраняются. Новых env-переменных не требуется; для первичной привязки достаточно любого личного сообщения боту с указанного аккаунта.

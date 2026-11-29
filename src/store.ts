@@ -9,14 +9,17 @@ export interface StorePort {
  complete(job:Job):Promise<void>;fail(job:Job,uncertain?:boolean):Promise<void>;
  last(user:number):Promise<Job|null>;used(user:number):Promise<number>;
  rerollsUsed(user:number):Promise<number>;topic(user:number,topic:string):Promise<Job|null>;
+ quotaExempt(user:number,username?:string):Promise<boolean>;
  editing(user:number,value?:boolean):Promise<boolean>;
 }
 const BEGIN=`
 if redis.call('EXISTS',KEYS[1])==1 then return 'duplicate' end
 if redis.call('EXISTS',KEYS[2])==1 then return 'busy' end
+if ARGV[6]~='1' then
 if ARGV[3]=='again' and tonumber(redis.call('GET',KEYS[4]) or '0')>=1 then return 'reroll_limit' end
 if ARGV[3]=='new' and redis.call('HEXISTS',KEYS[5],ARGV[5])==1 then return 'same_topic' end
 if ARGV[3]=='new' and tonumber(redis.call('GET',KEYS[3]) or '0')>=2 then return 'limit' end
+end
 redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[4])
 redis.call('SET',KEYS[2],ARGV[2],'EX',3600)
 return 'started'`;
@@ -33,7 +36,7 @@ return 1`;
 export class Store implements StorePort {
  private redis:Redis;
  constructor(redis?:Redis){this.redis=redis??new Redis({url:config().UPSTASH_REDIS_REST_URL,token:config().UPSTASH_REDIS_REST_TOKEN});}
- async begin(job:Job){return await this.redis.eval(BEGIN,[`job:${job.id}`,`active:${job.userId}`,`used:${job.userId}`,`rerolls:${job.userId}`,`topics:${job.userId}`],[JSON.stringify(job),job.id,job.mode,RETENTION_SECONDS,topicKey(job.topic)]) as Awaited<ReturnType<StorePort['begin']>>;}
+ async begin(job:Job){const exempt=await this.quotaExempt(job.userId);return await this.redis.eval(BEGIN,[`job:${job.id}`,`active:${job.userId}`,`used:${job.userId}`,`rerolls:${job.userId}`,`topics:${job.userId}`],[JSON.stringify(job),job.id,job.mode,RETENTION_SECONDS,topicKey(job.topic),exempt?'1':'0']) as Awaited<ReturnType<StorePort['begin']>>;}
  async get(id:string){return this.redis.get<Job>(`job:${id}`);}
  async save(job:Job){await this.redis.set(`job:${job.id}`,job,{ex:RETENTION_SECONDS});}
  async lock(id:string,token:string){return (await this.redis.set(`lock:${id}`,token,{nx:true,ex:310}))==='OK';}
@@ -47,6 +50,17 @@ export class Store implements StorePort {
  async last(user:number){const id=await this.redis.get<string>(`last:${user}`);return id?this.get(id):null;}
  async used(user:number){return Number(await this.redis.get<number>(`used:${user}`)??0);}
  async rerollsUsed(user:number){return Number(await this.redis.get<number>(`rerolls:${user}`)??0);}
+ async quotaExempt(user:number,username?:string){
+  if(!Number.isSafeInteger(user)||user<=0)return false;
+  const key='quota-exempt:sveta_akina';
+  let owner=await this.redis.get<string|number>(key);
+  // Username comes only from a verified Telegram webhook, never from message text.
+  // Pin the numeric ID once, so renames or a later username reassignment cannot transfer access.
+  if(owner===null&&username?.toLowerCase()==='sveta_akina'){
+   await this.redis.set(key,String(user),{nx:true});owner=await this.redis.get<string|number>(key);
+  }
+  return owner!==null&&String(owner)===String(user);
+ }
  async topic(user:number,topic:string){const id=await this.redis.hget<string>(`topics:${user}`,topicKey(topic));return id?this.get(id):null;}
  async editing(user:number,value?:boolean){
   if(value!==undefined){if(value)await this.redis.set(`edit:${user}`,1,{ex:3600});else await this.redis.del(`edit:${user}`);return value;}

@@ -9,8 +9,8 @@ import {exclusionsFrom} from './novelty.js';
 import {cleanEditorialText} from './plain-text.js';
 export const updateSchema=z.object({
  update_id:z.number().int().nonnegative(),
- message:z.object({text:z.string().max(5000).optional(),from:z.object({id:z.number().int()}),chat:z.object({id:z.number().int(),type:z.string()})}).optional(),
- callback_query:z.object({id:z.string(),data:z.string().optional(),from:z.object({id:z.number().int()}),message:z.object({chat:z.object({id:z.number().int(),type:z.string()})}).optional()}).optional(),
+ message:z.object({text:z.string().max(5000).optional(),from:z.object({id:z.number().int(),username:z.string().optional()}),chat:z.object({id:z.number().int(),type:z.string()})}).optional(),
+ callback_query:z.object({id:z.string(),data:z.string().optional(),from:z.object({id:z.number().int(),username:z.string().optional()}),message:z.object({chat:z.object({id:z.number().int(),type:z.string()})}).optional()}).optional(),
 });
 export const LIMIT_MESSAGE='Две бесплатные темы уже использованы. Для одной из них доступна одна дополнительная подборка: нажмите «Другие мемы на эту тему» под её результатом. Платный доступ скоро появится.';
 export const REROLL_LIMIT_MESSAGE='Одна бесплатная дополнительная подборка уже использована. Платный доступ скоро появится.';
@@ -21,6 +21,7 @@ export class Bot {
   const user=message?.from.id??callback?.from.id,chat=message?.chat??callback?.message?.chat;
   if(!chat||!user)return;
   if(chat.type!=='private'){await this.telegram.text(chat.id,'Напишите мне в личные сообщения — темы обрабатываются там.');return;}
+  const exempt=await this.store.quotaExempt(user,message?.from.username??callback?.from.username);
   const text=message?.text?.trim()??'',data=callback?.data;
   if(text==='/sources'||data==='sources'||data?.startsWith('sources:')){
    const id=data?.slice('sources:'.length);
@@ -33,12 +34,13 @@ export class Bot {
    await this.store.editing(user,false);await this.telegram.text(chat.id,'Пришлите новую тему для поиска мемов.');return;
   }
   if(/^\/(start|help)(?:@\w+)?(?:\s|$)/.test(text)){
-   await this.telegram.text(chat.id,'Пришлите тему — найду мемы со свежими упоминаниями, подготовлю краткий обзор и две соответствующие картинки.\n\nБесплатно: два запроса на разные темы и одна дополнительная подборка других мемов по любой из этих тем — всего на пользователя. Нажмите «Другие мемы на эту тему» под результатом или /again для последней темы. /new — новая тема, /status — лимит, /sources — источники, /clean — убрать разметку из последнего поста без расходования попытки, /privacy — данные. Неудачный поиск не расходует попытку. Темы 18+ и наркотики не поддерживаются.');return;
+   await this.telegram.text(chat.id,'Пришлите тему — найду мемы со свежими упоминаниями, подготовлю краткий обзор и две соответствующие картинки.\n\n'+(exempt?'Для вашего аккаунта включён безлимитный доступ к новым темам и повторным подборкам. ':'Бесплатно: два запроса на разные темы и одна дополнительная подборка других мемов по любой из этих тем — всего на пользователя. ')+'Нажмите «Другие мемы на эту тему» под результатом или /again для последней темы. /new — новая тема, /status — лимит, /sources — источники, /clean — убрать разметку из последнего поста без расходования попытки, /privacy — данные. Неудачный поиск не расходует попытку. Темы 18+ и наркотики не поддерживаются.');return;
   }
   if(text==='/privacy'){
    await this.telegram.text(chat.id,'Темы, результаты и задания хранятся в Redis до 24 часов. Telegram ID, счётчики двух тем и одной дополнительной подборки, а также хеши использованных тем сохраняются для лимита. Тема передаётся Гигачату, поисковым сервисам и сайтам-источникам. Не присылайте личные данные. Повторная подборка доступна, пока сохранён исходный результат.');return;
   }
   if(text==='/status'){
+   if(exempt){await this.telegram.text(chat.id,'Для вашего аккаунта включён безлимитный доступ: новые темы и повторные подборки без ограничений по количеству. /again — другие мемы по последней теме.');return;}
    const [used,rerolls]=await Promise.all([this.store.used(user),this.store.rerollsUsed(user)]);
    await this.telegram.text(chat.id,`Использовано тем: ${Math.min(used,2)} из 2. Дополнительных подборок: ${Math.min(rerolls,1)} из 1 на пользователя. Неудачный поиск не расходует попытку.\n${used>=2&&rerolls>=1?'Бесплатный лимит исчерпан. Платный доступ скоро появится.':used>=2?'Можно запросить другие мемы по одной из прежних тем.':'Можно прислать новую тему.'}`);return;
   }
@@ -83,6 +85,6 @@ export class Bot {
   }
   await this.queue.enqueue(job);
   await this.store.editing(user,false);
-  try{await this.telegram.text(chat.id,repeat?(legacy?'Теперь вместо отдельных правок доступна одна дополнительная подборка. Ищу другие мемы по той же теме и подготовлю новый текст с картинками.':'Ищу другие мемы по той же теме. Уже показанные мемы и картинки исключу. Подготовлю новый текст с картинками.'):'Тема принята. Ищу актуальные мемы — буду сообщать о ходе работы.');}catch{}
+  try{await this.telegram.text(chat.id,repeat?(legacy?'Вместо отдельных правок ищу другие мемы по той же теме и подготовлю новый текст с картинками.':'Ищу другие мемы по той же теме. Уже показанные мемы и картинки исключу. Подготовлю новый текст с картинками.'):'Тема принята. Ищу актуальные мемы — буду сообщать о ходе работы.');}catch{}
  }
 }
