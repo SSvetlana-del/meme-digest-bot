@@ -108,7 +108,7 @@ it('allows two distinct topics plus one reroll total, without double charging qu
  vi.mocked(f.agents.research).mockResolvedValueOnce(otherMemes());
  await f.bot.handle(againCallback(3));await f.finish('tg-3');await f.worker.step('tg-3');
  expect(await f.store.used(42)).toBe(2);expect(await f.store.rerollsUsed(42)).toBe(1);expect(f.telegram.album).toHaveBeenCalledTimes(3);
- expect(f.agents.research).toHaveBeenLastCalledWith('работа',expect.objectContaining({memeNames:['Первый мем','Второй мем']}));
+ expect(f.agents.research).toHaveBeenLastCalledWith('работа',expect.objectContaining({memeNames:['Первый мем','Второй мем']}),expect.any(Function));
  await f.bot.handle(againCallback(4,'tg-2'));expect(f.telegram.text).toHaveBeenLastCalledWith(42,REROLL_LIMIT_MESSAGE);expect(await f.store.get('tg-4')).toBeNull();
  await f.bot.handle(f.update(5,'ипотека'));expect(await f.store.get('tg-5')).toBeNull();
 });
@@ -178,4 +178,16 @@ it('does not change the saved post or spend quota if Telegram rejects caption cl
  const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');const old=(await f.store.last(42))!;old.post='## Заголовок';await f.store.save(old);
  f.telegram.caption.mockRejectedValueOnce(new Error('Telegram unavailable'));await f.bot.handle(f.update(2,'/clean'));
  expect((await f.store.last(42))?.post).toBe(old.post);expect(await f.store.rerollsUsed(42)).toBe(0);
+});
+it('forwards research progress and preserves topic allowance when GigaChat timeouts are exhausted',async()=>{
+ const f=fixture();
+ vi.mocked(f.agents.research).mockImplementationOnce(async(_topic,_exclude,progress)=>{
+  await progress?.('Публикации найдены. Разбираю мемы…');await progress?.('Гигачат задерживается. Повторяю разбор один раз…');
+  throw new ServiceError('GIGA_COMPLETION_TIMEOUT_RESEARCH_SOURCES','Не удалось дождаться разбора публикаций от Гигачата.');
+ });
+ await f.bot.handle(f.update(1,'мемы про поиск работы в 2026 году'));await f.finish('tg-1');
+ expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Публикации найдены');
+ expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Повторяю разбор один раз');
+ expect(await f.store.used(42)).toBe(0);expect(await f.store.rerollsUsed(42)).toBe(0);expect(f.telegram.album).not.toHaveBeenCalled();
+ expect((await f.store.get('tg-1'))?.error).toBe('GIGA_COMPLETION_TIMEOUT_RESEARCH_SOURCES');
 });

@@ -4,7 +4,7 @@ import type { StorePort } from './store.js';
 import type { QueuePort } from './queue.js';
 import type { TelegramPort } from './telegram.js';
 import { DeliveryUncertainError, TelegramError } from './telegram.js';
-import type { Research, ImageAsset, ImageEditOptions,ResearchExclusions } from './types.js';
+import type { Research, ImageAsset, ImageEditOptions,ResearchExclusions,ResearchProgress } from './types.js';
 import { failureDetails,ServiceError } from './errors.js';
 import {editKind} from './edit-intent.js';
 import { imageCreditSummary } from './presentation.js';
@@ -14,7 +14,7 @@ import {assertNovelResearch} from './novelty.js';
 import {cleanEditorialText} from './plain-text.js';
 export interface AgentsPort {
  moderateTopic(topic:string):Promise<{allowed:boolean;reason?:string}>;
- research(topic:string,exclusions?:ResearchExclusions):Promise<Research>;
+ research(topic:string,exclusions?:ResearchExclusions,progress?:ResearchProgress):Promise<Research>;
  writePost(research:Research,revision?:string,previous?:string):Promise<string>;
  findImages(research:Research,edit?:ImageEditOptions):Promise<ImageAsset[]>;
  downloadImage(image:ImageAsset):Promise<{bytes:Uint8Array;contentType:string}>;
@@ -47,7 +47,7 @@ export class Orchestrator {
     }else if(job.stage==='research'){
      await this.status(job,job.mode==='again'?'Ищу другие мемы на ту же тему, исключая уже показанные…':'Ресерчер ищет свежие упоминания мемов и проверяет источники…');
      const requestTopic=job.mode==='edit'&&job.research?`${job.topic}. При наличии подтвержденных картинок приоритет этим мемам: ${job.research.memes.map(m=>m.name).join(', ')}`:job.topic;
-     job.research=job.mode==='again'?await this.agents.research(requestTopic,job.exclusions):await this.agents.research(requestTopic);
+     job.research=await this.agents.research(requestTopic,job.mode==='again'?job.exclusions:undefined,message=>this.status(job,message));
      assertNovelResearch(job.research,job.exclusions);job.stage=next[job.stage]!;
     }else if(job.stage==='write'){
      if(!job.research)throw new Error('Research checkpoint missing');

@@ -6,7 +6,7 @@ import {researchContext} from './research-context.js';
 import {refreshSavedImageCandidates} from './image-edits.js';
 import { gigaJSON, gigaText } from './gigachat.js';
 import { searchNews, fetchPublic, downloadImage, RECENCY_DAYS } from './sources.js';
-import { ResearchUnavailableError, type ImageAsset, type ImageEditOptions, type Research, type ResearchExclusions, type Source } from './types.js';
+import { ResearchUnavailableError, type ImageAsset, type ImageEditOptions, type Research, type ResearchExclusions, type ResearchProgress, type Source } from './types.js';
 import {cleanEditorialText} from './plain-text.js';
 export {cleanEditorialText} from './plain-text.js';
 import {filterPreviouslyShown,assertNovelResearch} from './novelty.js';
@@ -55,10 +55,11 @@ export function originFromEvidence(meme: z.infer<typeof memeSchema>,sources:Sour
   if(!/(?:появ|возник|родил|созда|origin|first|created).{0,100}\b(?:19|20)\d{2}\b|\b(?:19|20)\d{2}\b.{0,100}(?:появ|возник|родил|созда|origin|first|created)/i.test(evidence.quote))return unknown;
   return `По источнику ${evidence.sourceId}: ${evidence.quote}`;
 }
-export async function research(topic: string,exclusions?:ResearchExclusions): Promise<Research> {
+export async function research(topic: string,exclusions?:ResearchExclusions,progress?:ResearchProgress): Promise<Research> {
+  const notify=async(message:string)=>{try{await progress?.(message);}catch{/* Status delivery must not fail research. */}};
   const noveltyRule=exclusions?' Это повторная подборка: нужны ДРУГИЕ мемы/форматы на исходную тему. alreadyShown содержит ранее показанные названия. Исключи их, их переводы, переименования и варианты того же формата. Не меняй тему.':'';
   const queries = await gigaJSON(DATA_RULE + noveltyRule + ' Ты агент-ресерчер мемов. Составь три разных коротких поисковых запроса для поиска публикаций про мемы по теме: два на русском с разными распространенными синонимами, один на английском. Например, для айтишников используй программистов, разработчиков и programmer memes. Не ограничивайся буквальным повтором темы. Ищи как новые мемы, так и недавние публикации о существующих форматах. Каждый запрос должен включать слово мем/мемы/meme. Не придумывай названия свежих мемов. Верни {"queries":[строка,строка,строка]}.',
-    { topic,...(exclusions?{alreadyShown:exclusions.memeNames}:{}) }, z.object({ queries: z.array(z.string().min(3).max(150)).length(3) }), 'research_queries');
+    { topic,...(exclusions?{alreadyShown:exclusions.memeNames}:{}) }, z.object({ queries: z.array(z.string().min(3).max(150)).length(3) }), 'research_queries',()=>notify('Гигачат задержал подготовку поисковых запросов. Повторяю запрос один раз…'));
   const now = new Date();
   const found = await searchNews(queries.queries, now);
   const sources=researchContext(filterPreviouslyShown(found,exclusions));
@@ -67,8 +68,9 @@ export async function research(topic: string,exclusions?:ResearchExclusions): Pr
   const ids=sources.map(source=>source.id) as [string,...string[]];
   const imageIds=sources.flatMap(source=>source.images??[]).map(image=>image.id) as [string,...string[]];
   const exactSchema=z.object({memes:z.array(memeSchema.extend({sourceIds:z.array(z.enum(ids)).min(1).max(5),imageIds:z.array(z.enum(imageIds)).min(1).max(2)})).max(2)});
+  await notify('Публикации найдены. Гигачат разбирает мемы и сопоставляет их с картинками…');
   const raw = await gigaJSON(DATA_RULE + noveltyRule + ` Ты агент-ресерчер. У тебя нет собственного доступа в интернет: используй ТОЛЬКО переданную подборку реальных публикаций за последние ${RECENCY_DAYS} дней. Выбери ОДИН ИЛИ ДВА подтвержденных мема/мемных формата, относящихся к теме, ДЛЯ КОТОРЫХ В sources.images ЕСТЬ ТОЧНО СООТВЕТСТВУЮЩИЕ КАРТИНКИ. Картинки из другой темы, диаграммы, исходный код, логотипы и случайные фото не являются заменой мема. Сопоставляй heading/title/context изображения с конкретной сценой и шуткой. Для каждого мема верни imageIds из переданной коллекции. Название name должно дословно присутствовать в title/context соответствующей картинки (можно убрать лишь пунктуацию). Используй оригинальное название изображения, не придумывай его перевод. Для одного мема требуются две разные подтвержденные картинки/варианта этого же мема; для двух мемов — минимум по одной на каждый. Если картинки не соответствуют сцене — этот мем не выбирай. Не выдумывай ID или URL. Не требуй два разных мема: если пользователь назвал один конкретный мем, разбери именно его. Один обзор/подборка может быть источником для двух мемов. Мем может быть старым, если он действительно обсуждается в свежей публикации. Можно использовать проверяемое описательное название мема, когда у формата нет короткого общепринятого имени. Картинка со словом «мем» сама по себе не тренд. Актуальность означает недавнее освещение мема источником; не заявляй измеренную популярность. Если доказательств недостаточно — верни {"memes":[]}. Не заполняй пробелы из памяти. Не путай дату статьи с датой появления мема. Для каждого верни name, summary (что именно изображено или происходит, конкретные персонажи и действие по источнику), joke (в чем шутка: неожиданное сравнение, противоречие, узнаваемая бытовая ситуация; объясни простыми словами на основе материала, не общими фразами «это забавно»), usage (в каких жизненных ситуациях им отвечают и что выражают; если применение неизвестно, предложи понятный пример с пометкой «можно использовать», либо «Способ применения не уточнен в найденных публикациях»), sourceIds, imageIds (точные ID соответствующих изображений), evidence:[{sourceId,quote}]. quote — точная непрерывная цитата из title/excerpt/images.context, подтверждающая выбранный мем. Если точная цитата прямо сообщает появление/создание мема и год, можешь добавить originEvidence:{sourceId,quote}; иначе НЕ добавляй это поле. Не включай sexual/adult/drugs темы. Формат {"memes":[...]}.`,
-    { topic, checkedAt: now.toISOString(), sources,...(exclusions?{alreadyShown:exclusions.memeNames}:{}) }, exactSchema, 'research_sources');
+    { topic, checkedAt: now.toISOString(), sources,...(exclusions?{alreadyShown:exclusions.memeNames}:{}) }, exactSchema, 'research_sources',()=>notify('Гигачат отвечает дольше обычного. Повторяю разбор найденных публикаций один раз — заново искать их не нужно…'));
   if(exclusions&&!raw.memes.length)throw new ServiceError('RESEARCH_NO_NEW_MEMES','Других подтверждённых мемов по этой теме пока не нашлось. Дополнительная подборка сохранена.');
   validateResearchFacts(raw, sources);
   // Search snippets establish recent coverage, not the original creation date.

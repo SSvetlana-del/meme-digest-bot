@@ -48,3 +48,26 @@ it('provides exact field limits on repair, including constraints omitted from po
  const repaired=JSON.parse(JSON.parse(http.mock.calls[2]![1].body).messages[1].content);
  expect(repaired.validationSchema.properties.queries.items.minLength).toBe(3);expect(repaired.validationIssues[0].path).toBe('queries.0');
 });
+it('recovers source analysis after one timeout without changing model, sources or API endpoint',async()=>{
+ const notify=vi.fn(async()=>{});
+ http.mockResolvedValueOnce(oauth()).mockRejectedValueOnce(new DOMException('slow model','TimeoutError')).mockResolvedValueOnce(reply({allowed:true}));
+ const {gigaJSON}=await import('../src/gigachat.js');
+ expect(await gigaJSON('Research',{sources:['saved-source']},z.object({allowed:z.boolean()}),'research_sources',notify)).toEqual({allowed:true});
+ expect(http).toHaveBeenCalledTimes(3);expect(notify).toHaveBeenCalledTimes(1);
+ expect(http.mock.calls[1]![0]).toBe(http.mock.calls[2]![0]);expect(http.mock.calls[1]![1].body).toBe(http.mock.calls[2]![1].body);
+});
+it.each(['research_queries','research_sources'] as const)('reports a precise phase after exhausting timeout retries in %s',async operation=>{
+ http.mockResolvedValueOnce(oauth()).mockRejectedValue(new DOMException('slow model','TimeoutError'));
+ const {gigaJSON}=await import('../src/gigachat.js');
+ await expect(gigaJSON('Research',{},z.object({allowed:z.boolean()}),operation)).rejects.toMatchObject({code:'GIGA_COMPLETION_TIMEOUT_'+operation.toUpperCase()});expect(http).toHaveBeenCalledTimes(3);
+});
+it('shares its one timeout retry across function fallback and JSON repair instead of multiplying attempts',async()=>{
+ const notify=vi.fn(async()=>{});
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({}, {status:422}))
+  .mockRejectedValueOnce(new DOMException('slow model','TimeoutError'))
+  .mockResolvedValueOnce(Response.json({choices:[{message:{content:'{"allowed":null}'},finish_reason:'stop'}]}))
+  .mockRejectedValueOnce(new DOMException('slow repair','TimeoutError'));
+ const {gigaJSON}=await import('../src/gigachat.js');
+ await expect(gigaJSON('Research',{},z.object({allowed:z.boolean()}),'research_sources',notify)).rejects.toMatchObject({code:'GIGA_COMPLETION_TIMEOUT_RESEARCH_SOURCES'});
+ expect(http).toHaveBeenCalledTimes(5);expect(notify).toHaveBeenCalledTimes(1);
+});

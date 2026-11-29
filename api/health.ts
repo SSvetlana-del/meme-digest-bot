@@ -1,2 +1,2 @@
 import type { VercelRequest,VercelResponse } from '@vercel/node';
-export default function handler(_req:VercelRequest,res:VercelResponse){res.setHeader('Cache-Control','no-store');return res.status(200).json({ok:true,service:'meme-digest-bot',release:'two-topics-one-reroll-1'});}
+export default function handler(_req:VercelRequest,res:VercelResponse){res.setHeader('Cache-Control','no-store');return res.status(200).json({ok:true,service:'meme-digest-bot',release:'bounded-research-timeouts-1'});}

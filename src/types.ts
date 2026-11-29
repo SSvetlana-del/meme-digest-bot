@@ -39,6 +39,7 @@ export interface ImageAsset {
 }
 export interface ImageEditOptions {previousImages:ImageAsset[]}
 export interface ResearchExclusions {memeNames:string[];imageUrls:string[];imageSourceUrls:string[]}
+export type ResearchProgress=(message:string)=>Promise<void>;
 export class ResearchUnavailableError extends Error {
   constructor(message = 'Не удалось подтвердить мемы по этой теме. Попробуйте более широкую тему или уточните ее.') {
     super(message);

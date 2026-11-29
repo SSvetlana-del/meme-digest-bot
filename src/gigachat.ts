@@ -4,7 +4,7 @@ import { rootCertificates } from 'node:tls';
 import { Agent, EnvHttpProxyAgent, fetch as secureFetch, type Dispatcher } from 'undici';
 import { z } from 'zod';
 import { gigaFailure,ServiceError } from './errors.js';
-import { completeWithFallback,configuredBase,type GigaBase } from './gigachat-api.js';
+import { completeWithFallback,configuredBase,type GigaBase,type GigaRequestBudget } from './gigachat-api.js';
 import {functionSchema,runStructured,type JSONSchema} from './structured.js';
 
 let cachedToken: { token: string; until: number } | undefined;
@@ -39,12 +39,12 @@ async function accessToken(): Promise<string> {
   cachedToken = { token: parsed.access_token, until: parsed.expires_at };
   return parsed.access_token;
 }
-async function complete(system:string,input:unknown,extra:Record<string,unknown>={}){
+async function complete(system:string,input:unknown,extra:Record<string,unknown>={},budget?:GigaRequestBudget){
  const token=await accessToken();let result;
  try{
   result=await completeWithFallback(token,{model:process.env.GIGACHAT_MODEL?.trim()||'GigaChat',temperature:0.1,max_tokens:2500,
    messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}],...extra,
-  },activeBase??configuredBase(process.env.GIGACHAT_BASE_URL),(url,init)=>secureFetch(url,{...init,dispatcher:transport()}));
+  },activeBase??configuredBase(process.env.GIGACHAT_BASE_URL),(url,init)=>secureFetch(url,{...init,dispatcher:transport()}),budget);
  }catch(error){if(error instanceof ServiceError&&error.code==='GIGA_COMPLETION_HTTP_401')cachedToken=undefined;throw error;}
  activeBase=result.base;
  const reply=z.object({choices:z.array(z.object({message:z.object({content:z.string().nullable().optional(),function_call:z.object({name:z.string(),arguments:z.unknown()}).optional()}),finish_reason:z.string().optional()})).min(1)}).parse(result.data).choices[0]!;
@@ -64,8 +64,9 @@ export async function gigaText(system:string,input:unknown):Promise<string>{
  if(!reply.message.content?.trim())throw new ServiceError('GIGA_EMPTY_RESPONSE','Гигачат вернул пустой ответ.');
  return reply.message.content.trim();
 }
-export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T>,operation?:ResearchOperation):Promise<T>{
+export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T>,operation?:ResearchOperation,onTimeoutRetry?:()=>Promise<void>):Promise<T>{
  const spec=z.toJSONSchema(schema) as JSONSchema;
+ const budget:GigaRequestBudget={deadline:Date.now()+(operation==='research_sources'?150000:operation==='research_queries'?60000:70000),timeoutMs:operation==='research_sources'?65000:35000,timeoutRetriesLeft:operation?1:0,onTimeoutRetry};
  let mode:'function'|'json_schema'='function';
  return runStructured(schema,async(repair,attempt)=>{
   const instructions=system+(mode==='function'?'\nВерни результат через функцию provide_result. Это только контейнер структурированных данных, внешние действия не выполняются.':'\nВерни только JSON по заданной схеме.')+(repair?'\nИсправь конкретные ошибки из validationIssues, сохрани проверенные факты, не выдумывай новые поля или источники.':'');
@@ -74,15 +75,22 @@ export async function gigaJSON<T>(system:string,input:unknown,schema:z.ZodType<T
    max_tokens:attempt?6000:4096,function_call:{name:'provide_result'},functions:[{name:'provide_result',description:'Return validated structured result from the provided source data.',parameters:functionSchema(spec)}],
   }:{max_tokens:attempt?6000:4096,response_format:{type:'json_schema',schema:spec,strict:true},function_call:'none'};
   let reply;
-  try{reply=await complete(instructions,payload,options());}
+  try{reply=await complete(instructions,payload,options(),budget);}
   catch(error){
    if(mode==='function'&&error instanceof ServiceError&&['GIGA_COMPLETION_HTTP_400','GIGA_COMPLETION_HTTP_422'].includes(error.code)){
-    mode='json_schema';reply=await complete(system+'\nВерни только JSON по заданной схеме.',payload,options());
+    mode='json_schema';reply=await complete(system+'\nВерни только JSON по заданной схеме.',payload,options(),budget);
    }else throw error;
   }
   if(reply.finish_reason==='blacklist')throw blocked(reply,operation);
   const call=reply.message.function_call;
   if(call&&call.name!=='provide_result')throw new ServiceError('GIGA_UNEXPECTED_FUNCTION','Гигачат вернул неизвестную структуру ответа.');
   return {value:call?.arguments??reply.message.content??'',finishReason:reply.finish_reason};
+ }).catch(error=>{
+  if(operation&&error instanceof ServiceError&&error.code==='GIGA_COMPLETION_TIMEOUT'){
+   const code=`GIGA_COMPLETION_TIMEOUT_${operation.toUpperCase()}`;
+   console.warn('GigaChat research timeout',{code});
+   throw new ServiceError(code,operation==='research_sources'?'Не удалось дождаться разбора публикаций от Гигачата. Попробуйте позже.':'Не удалось дождаться поисковых запросов от Гигачата. Попробуйте позже.');
+  }
+  throw error;
  });
 }
