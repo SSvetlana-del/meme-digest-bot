@@ -18,4 +18,5 @@ it('attaches sources to this result through a button rather than inserting raw U
  await new Telegram().text(42,'Иллюстрации: автор — CC BY 2.0','tg-123');
  const data=JSON.parse(request.mock.calls[0]![1]!.body as string);
  expect(data.reply_markup.inline_keyboard.flat()).toContainEqual({text:'Источники и авторы',callback_data:'sources:tg-123'});
+ expect(data.reply_markup.inline_keyboard.flat()).toContainEqual({text:'🖼 Заменить картинки',callback_data:'images'});
 });

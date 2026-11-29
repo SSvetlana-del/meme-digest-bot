@@ -37,6 +37,7 @@ export interface ImageAsset {
   sourceImageId?:string;
   memeName?:string;
 }
+export interface ImageEditOptions {previousImages:ImageAsset[]}
 export class ResearchUnavailableError extends Error {
   constructor(message = 'Не удалось подтвердить мемы по этой теме. Попробуйте более широкую тему или уточните ее.') {
     super(message);

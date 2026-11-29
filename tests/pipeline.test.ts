@@ -2,6 +2,7 @@ import { describe,it,expect,vi } from 'vitest';
 import { Bot,LIMIT_MESSAGE } from '../src/bot.js';
 import { Orchestrator,type AgentsPort } from '../src/orchestrator.js';
 import { DeliveryUncertainError } from '../src/telegram.js';
+import {ServiceError} from '../src/errors.js';
 import type { Job } from '../src/job.js';
 import type { StorePort } from '../src/store.js';
 import type { Research,ImageAsset } from '../src/types.js';
@@ -26,7 +27,7 @@ class MemoryStore implements StorePort {
 }
 function fixture(){
  const store=new MemoryStore();const queue={enqueue:vi.fn(async(_j:Job)=>{})};
- const telegram={text:vi.fn(async()=>{}),album:vi.fn(async()=>[101,102])};
+ const telegram={text:vi.fn(async()=>{}),album:vi.fn(async(_chatId:number,_post:string,_files:{bytes:Uint8Array;contentType:string}[])=>[101,102])};
  const agents:AgentsPort={moderateTopic:vi.fn(async()=>({allowed:true})),research:vi.fn(async()=>research),writePost:vi.fn(async()=> 'О чем говорят два мема? Первый мем и Второй мем — обзор. А какой видели вы? #мемы #обзор #сеть'),findImages:vi.fn(async()=>images),downloadImage:vi.fn(async(image:ImageAsset)=>({bytes:new Uint8Array([image.url.includes('one')?1:2]),contentType:'image/png'}))};
  const bot=new Bot(store,queue,telegram),worker=new Orchestrator(store,queue,telegram,agents);
  const update=(id:number,text='работа')=>({update_id:id,message:{from:{id:42},chat:{id:42,type:'private'},text}});
@@ -94,9 +95,60 @@ it('does not reveal another users source records through a guessed job ID',async
  expect(JSON.stringify(f.telegram.text.mock.calls)).not.toContain('https://example.org');
 });
 
-it('repairs legacy keyword illustrations during free edits instead of sending them again',async()=>{
+it('keeps text and facts on legacy image edits without repeating research or copywriting',async()=>{
  const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
  const old=(await f.store.get('tg-1'))!;old.images=old.images!.map(x=>({...x,contextual:true}));old.research!.memes.forEach(m=>delete m.imageIds);await f.store.save(old);
+ vi.mocked(f.agents.findImages).mockImplementationOnce(async facts=>{
+  facts.memes.forEach((m,i)=>m.imageIds=[facts.sources[i]!.images![0]!.id]);
+  return images;
+ });
  await f.bot.handle(f.update(2,'/edit Исправь картинки'));await f.finish('tg-2');
- expect(f.agents.research).toHaveBeenCalledTimes(2);expect(f.agents.findImages).toHaveBeenCalledTimes(2);expect(await f.store.used(42)).toBe(1);
+ expect(f.agents.research).toHaveBeenCalledTimes(1);expect(f.agents.writePost).toHaveBeenCalledTimes(1);expect(f.agents.findImages).toHaveBeenCalledTimes(2);expect(await f.store.used(42)).toBe(1);
+ expect(f.telegram.album.mock.calls[1]![1]).toBe(old.post);
+ expect((await f.store.get('tg-2'))?.research?.memes.map(m=>m.summary)).toEqual(old.research!.memes.map(m=>m.summary));
+});
+it.each(['/images','/edit Исправь картинки: они должны соответствовать описанным мемам'])('routes %s straight to image selection after moderation',async command=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
+ const original=(await f.store.last(42))!;
+ await f.bot.handle(f.update(2,command));await f.worker.step('tg-2');
+ expect((await f.store.get('tg-2'))?.stage).toBe('images');
+ await f.finish('tg-2');
+ expect(f.agents.research).toHaveBeenCalledTimes(1);expect(f.agents.writePost).toHaveBeenCalledTimes(1);
+ expect(f.agents.findImages).toHaveBeenLastCalledWith(original.research,{previousImages:original.images});
+ expect(f.telegram.album.mock.calls[1]![1]).toBe(original.post);
+ expect(await f.store.used(42)).toBe(1);
+});
+it('offers a working image-only button',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
+ await f.bot.handle({update_id:2,callback_query:{id:'images-callback',data:'images',from:{id:42},message:{chat:{id:42,type:'private'}}}});
+ await f.finish('tg-2');expect(f.agents.research).toHaveBeenCalledTimes(1);expect(f.agents.writePost).toHaveBeenCalledTimes(1);expect((await f.store.get('tg-2'))?.stage).toBe('done');
+});
+it('leaves the last post intact when saved images are insufficient instead of researching again',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');const original=await f.store.last(42);
+ vi.mocked(f.agents.findImages).mockRejectedValueOnce(new ServiceError('EDIT_IMAGE_EVIDENCE_MISSING','Нет подтверждённых изображений в сохранённых источниках.'));
+ await f.bot.handle(f.update(2,'/images'));await f.finish('tg-2');
+ expect(f.agents.research).toHaveBeenCalledTimes(1);expect(f.agents.writePost).toHaveBeenCalledTimes(1);expect(f.telegram.album).toHaveBeenCalledTimes(1);
+ expect(await f.store.last(42)).toEqual(original);expect(await f.store.used(42)).toBe(1);expect(f.store.active.size).toBe(0);
+});
+it('does not bypass edit moderation for image commands',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');vi.mocked(f.agents.moderateTopic).mockResolvedValueOnce({allowed:false});
+ await f.bot.handle(f.update(2,'/images adult'));await f.finish('tg-2');
+ expect(f.agents.findImages).toHaveBeenCalledTimes(1);expect(f.telegram.album).toHaveBeenCalledTimes(1);
+});
+it('does not fall back to research if replacement images fail the final binding check',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
+ vi.mocked(f.agents.findImages).mockResolvedValueOnce(images.map(i=>({...i,contextual:true})));
+ await f.bot.handle(f.update(2,'/images'));await f.finish('tg-2');
+ expect(f.agents.research).toHaveBeenCalledTimes(1);expect(f.telegram.album).toHaveBeenCalledTimes(1);expect((await f.store.get('tg-2'))?.error).toBe('EDIT_IMAGE_EVIDENCE_MISSING');
+});
+it('routes old queued image edits away from research without rewriting their post',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
+ const original=(await f.store.last(42))!;
+ await f.store.begin({...original,id:'tg-2',stage:'research',mode:'edit',revision:'Замени картинки',previousPost:original.post,editKind:undefined});
+ await f.finish('tg-2');expect(f.agents.research).toHaveBeenCalledTimes(1);expect(f.agents.writePost).toHaveBeenCalledTimes(1);expect((await f.store.get('tg-2'))?.post).toBe(original.post);
+});
+it('applies both text and image edits when explicitly requested',async()=>{
+ const f=fixture();await f.bot.handle(f.update(1));await f.finish('tg-1');
+ await f.bot.handle(f.update(2,'/edit замени картинки и сократи текст'));await f.finish('tg-2');
+ expect(f.agents.research).toHaveBeenCalledTimes(1);expect(f.agents.writePost).toHaveBeenCalledTimes(2);expect(f.agents.findImages).toHaveBeenCalledTimes(2);
 });

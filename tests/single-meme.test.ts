@@ -28,3 +28,25 @@ it('rejects an invented source image ID even if unrelated images are available',
  vi.mocked(gigaJSON).mockResolvedValue({allowed:true});const bad=structuredClone(facts);bad.memes[0].imageIds=['invented-1','invented-2'];
  await expect(findImages(bad)).rejects.toMatchObject({code:'IMAGE_MATCH_NOT_FOUND'});
 });
+it('restores legacy image references from saved matching contexts and prefers an alternative',async()=>{
+ const saved=structuredClone(facts);delete saved.memes[0].imageIds;
+ saved.sources[0]!.images!.push({...saved.sources[0]!.images![0]!,id:'s1-img3',url:'https://images.example/new-variant.png'});
+ vi.mocked(gigaJSON).mockResolvedValue({allowed:true});
+ const result=await findImages(saved,{previousImages:images});
+ expect(result[0]!.url).toBe('https://images.example/new-variant.png');expect(result).toHaveLength(2);
+ expect(saved.memes[0]).toMatchObject({name:facts.memes[0].name,summary:facts.memes[0].summary,origin:facts.memes[0].origin,usage:facts.memes[0].usage});
+ expect(searchNews).not.toHaveBeenCalled();expect(searchWikimedia).not.toHaveBeenCalled();
+ // This call moderates only the selected image labels, not full publication bodies.
+ expect(gigaJSON).toHaveBeenCalledTimes(1);expect(vi.mocked(gigaJSON).mock.calls[0]![1]).toEqual({content:result.map(i=>({title:i.title,meme:i.memeName}))});
+});
+it('does not pretend to replace images if the saved source offers no alternatives',async()=>{
+ await expect(findImages(structuredClone(facts),{previousImages:images})).rejects.toMatchObject({code:'EDIT_IMAGES_UNCHANGED'});
+ expect(gigaJSON).not.toHaveBeenCalled();expect(searchNews).not.toHaveBeenCalled();
+});
+it('leaves legacy facts unchanged when no image evidence was saved instead of restarting research',async()=>{
+ const saved=structuredClone(facts);delete saved.memes[0].imageIds;delete saved.sources[0]!.images;
+ const before=structuredClone(saved);
+ await expect(findImages(saved,{previousImages:images})).rejects.toMatchObject({code:'EDIT_IMAGE_EVIDENCE_MISSING'});
+ expect(saved.memes[0]).toMatchObject({name:before.memes[0].name,summary:before.memes[0].summary});
+ expect(gigaJSON).not.toHaveBeenCalled();expect(searchNews).not.toHaveBeenCalled();expect(searchWikimedia).not.toHaveBeenCalled();
+});

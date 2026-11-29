@@ -14,7 +14,7 @@ export class Telegram implements TelegramPort {
   if(!d.ok)throw new TelegramError(d.error_code??r.status);return d.result;
  }
  async text(chatId:number,text:string,buttons:boolean|string=false){
-  await this.call('sendMessage',{chat_id:chatId,text:text.slice(0,4000),link_preview_options:{is_disabled:true},...(buttons?{reply_markup:{inline_keyboard:[[{text:'✏️ Изменить текст',callback_data:'edit'},{text:'Новая тема',callback_data:'new'}],[{text:'Источники и авторы',callback_data:typeof buttons==='string'?`sources:${buttons}`:'sources'}]]}}:{})});
+  await this.call('sendMessage',{chat_id:chatId,text:text.slice(0,4000),link_preview_options:{is_disabled:true},...(buttons?{reply_markup:{inline_keyboard:[[{text:'✏️ Изменить текст',callback_data:'edit'},{text:'🖼 Заменить картинки',callback_data:'images'}],[{text:'Новая тема',callback_data:'new'},{text:'Источники и авторы',callback_data:typeof buttons==='string'?`sources:${buttons}`:'sources'}]]}}:{})});
  }
  async callback(id:string){await this.call('answerCallbackQuery',{callback_query_id:id});}
  async album(chatId:number,post:string,files:{bytes:Uint8Array;contentType:string}[]){

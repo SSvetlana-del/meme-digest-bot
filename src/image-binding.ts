@@ -22,12 +22,19 @@ export function imagesBoundToFacts(facts:Research|undefined,assets:ImageAsset[]|
  });
 }
 
-export function selectBoundImages(facts:Research):ImageAsset[]{
+/** Legacy drafts may have saved image contexts without explicit imageIds. No new facts are inferred. */
+export function restoreSavedImageEvidence(facts:Research):void{
+ for(const meme of facts.memes){
+  meme.imageIds=facts.sources.filter(s=>meme.sourceIds.includes(s.id)).flatMap(s=>s.images??[]).filter(image=>imageMatchesMeme(image,meme)).map(image=>image.id);
+ }
+}
+export function selectBoundImages(facts:Research,avoidURLs:ReadonlySet<string>=new Set()):ImageAsset[]{
  if(!hasImageEvidence(facts))throw new ServiceError('IMAGE_MATCH_NOT_FOUND','Не удалось подтвердить совпадение картинок с описанием мема.');
  const used=new Set<string>();const selected:ImageAsset[]=[];
  for(let index=0;index<2;index++){
   const meme=facts.memes[index%facts.memes.length]!;
-  const image=imageEvidence(facts,meme).find(image=>!used.has(image.url));
+  const candidates=imageEvidence(facts,meme).filter(image=>!used.has(image.url));
+  const image=candidates.find(image=>!avoidURLs.has(image.url))??candidates[0];
   if(!image)throw new ServiceError('IMAGE_MATCH_NOT_FOUND','Не нашлись две разные картинки именно разбираемых мемов.');
   selected.push({url:image.url,sourceUrl:image.sourceUrl,title:image.title,author:image.author,license:image.license,contextual:false,sourceImageId:image.id,memeName:meme.name});used.add(image.url);
  }
