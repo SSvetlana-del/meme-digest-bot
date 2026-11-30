@@ -3,7 +3,7 @@ vi.mock('../src/gigachat.js',()=>({gigaJSON:vi.fn(),gigaText:vi.fn()}));
 vi.mock('../src/sources.js',()=>({RECENCY_DAYS:30,searchNews:vi.fn(),searchWikimedia:vi.fn(),fetchPublic:vi.fn(),downloadImage:vi.fn()}));
 import {gigaJSON} from '../src/gigachat.js';
 import {searchNews,searchWikimedia} from '../src/sources.js';
-import {research,findImages} from '../src/agents.js';
+import {research,findImages,finishResearch} from '../src/agents.js';
 import type {Research,ImageAsset} from '../src/types.js';
 import {exclusionsFrom} from '../src/novelty.js';
 const meme={name:'Котенок-рыцарь',summary:'Котенок в рыцарском образе.',usage:'Шутливая реакция на вызов.',joke:'Маленький котенок ведет себя как грозный воин.',imageKeywords:['kitten knight meme','kitten','cat'],sourceIds:['s1'],imageIds:['s1-img1','s1-img2'],evidence:[{sourceId:'s1',quote:'Котенок-рыцарь стал мемом'}]};
@@ -67,4 +67,15 @@ it('passes only unseen image IDs to the researcher while reusing a multi-meme ar
  const call=vi.mocked(gigaJSON).mock.calls[1]!;
  expect(call[0]).toContain('ДРУГИЕ мемы/форматы');expect(call[1]).toMatchObject({topic:facts.topic,alreadyShown:[meme.name]});
  expect((call[1] as {sources:typeof next[]}).sources[0]!.images!.map(i=>i.id)).toEqual(freshImages.map(i=>i.id));
+});
+
+it('records an empty selection as an evidence decision with actual candidate counts, not a JSON failure',async()=>{
+ const prepared={topic:'поиск работы',checkedAt:'2026-11-30',sources:[source]};
+ vi.mocked(gigaJSON).mockResolvedValue({memes:[],selectionReason:'no_relevant_memes'});
+ await expect(finishResearch(prepared)).rejects.toMatchObject({code:'RESEARCH_INSUFFICIENT_EVIDENCE',diagnostics:{task:'research',reason:'no_relevant_memes',issues:[],selection:{sources:1,candidates:2,eligible:2,accepted:0,rejected:0,unavailable:0,pending:0}}});
+});
+it('records rejected and unavailable candidates separately when the remaining images are insufficiently described',async()=>{
+ const s=structuredClone(source);s.images!.push({...s.images![0]!,id:'rejected',needsVisualAnalysis:true,visualReview:'rejected'},{...s.images![0]!,id:'unavailable',needsVisualAnalysis:true,visualReview:'unavailable'});
+ vi.mocked(gigaJSON).mockResolvedValue({memes:[]});
+ await expect(finishResearch({topic:'поиск работы',checkedAt:'2026-11-30',sources:[s]})).rejects.toMatchObject({diagnostics:{reason:'no_pair_selected',selection:{candidates:4,eligible:2,rejected:1,unavailable:1}}});
 });

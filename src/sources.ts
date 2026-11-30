@@ -88,12 +88,22 @@ export function parseGoogleCandidates(xml: string, now = new Date()): ArticleCan
       publisherURL: typeof publisherURL === 'string' && publisherURL.startsWith('https://') ? publisherURL : undefined };
   });
 }
+const JOB_SEARCH=/поиск.{0,20}работ|собеседован|резюм|найм|рекрут|трудоустро|job[ -]*(?:search|hunt|interview)|hiring/i;
 export function expandSearchQueries(queries: string[]): string[] {
   const cleaned = queries.map(q => q.trim()).filter(Boolean).slice(0, 3);
+  if(queries.some(q=>JOB_SEARCH.test(q)))return [...new Set(['мемы собеседование резюме','job search interview memes',...cleaned])].slice(0,5);
   if (queries.some(q => /айтиш|программ|разработ|\bit\b|developer|programmer/i.test(q))) {
     return [...new Set(['мемы программисты', 'programmer memes developer memes', ...cleaned])].slice(0, 4);
   }
   return cleaned;
+}
+export function candidateRelevance(item:ArticleCandidate,queries:string[]):number{
+ const value=(item.title+' '+item.snippet).toLowerCase();
+ const programming=queries.some(q=>/айтиш|программ|разработ|\bit\b|developer|programmer/i.test(q));
+ return (/мем|meme|комикс|comic/i.test(item.title)?3:0)
+  +(queries.some(q=>JOB_SEARCH.test(q))&&JOB_SEARCH.test(value)?6:0)
+  +(programming&&/айтиш|программ|разработ|developer|programmer/.test(value)?2:0)
+  +(programming&&/баг|отлад|debug|код|coding/.test(value)?1:0);
 }
 export class SourceSearchError extends Error {
   constructor(public readonly phase: 'search' | 'articles', public readonly failed: number) {
@@ -102,18 +112,17 @@ export class SourceSearchError extends Error {
 }
 export async function searchNews(queries: string[], now = new Date()): Promise<Source[]> {
   const expanded = expandSearchQueries(queries); if (!expanded.length) return [];
-  const programmingTopic = queries.some(q => /айтиш|программ|разработ|\bit\b|developer|programmer/i.test(q));
   const tasks = expanded.map(async query => {
     const url = 'https://news.google.com/rss/search?' + new URLSearchParams({ q: query + ` when:${RECENCY_DAYS}d`, hl: 'ru', gl: 'RU', ceid: 'RU:ru' });
     const response = await fetchPublic(url, 1_200_000, 8_000);
     return parseGoogleCandidates(Buffer.from(response.bytes).toString('utf8'), now);
   });
   // Direct publisher discovery complements Google News' redirect URLs. Dates are checked on each publisher page.
-  tasks.push((async () => {
-    const url = 'https://www.bing.com/search?' + new URLSearchParams({ q: expanded[0]!, format: 'rss' });
+  tasks.push(...expanded.map(async query => {
+    const url = 'https://www.bing.com/search?' + new URLSearchParams({ q: query, format: 'rss' });
     const response = await fetchPublic(url, 500_000, 8_000);
     return parseBingFeed(Buffer.from(response.bytes).toString('utf8'));
-  })());
+  }));
   const searches = await Promise.allSettled(tasks);
   const failedSearches = searches.filter(r => r.status === 'rejected').length;
   if (failedSearches === searches.length) throw new SourceSearchError('search', failedSearches);
@@ -121,12 +130,7 @@ export async function searchNews(queries: string[], now = new Date()): Promise<S
   const candidates = searches.flatMap(r => r.status === 'fulfilled' ? r.value : []).filter(item => {
     if (!item.title || seen.has(item.url) || !/мем|meme|комикс|comic|шутк/i.test(item.title + ' ' + item.snippet)) return false;
     seen.add(item.url); return true;
-  }).sort((a, b) => relevance(b) - relevance(a)).slice(0, 6);
-  function relevance(item: ArticleCandidate): number {
-    const value = item.title.toLowerCase();
-    return (/мем|meme|комикс|comic/.test(value) ? 3 : 0) + (programmingTopic && /айтиш|программ|разработ|developer|programmer/.test(value) ? 2 : 0)
-      + (programmingTopic && /баг|отлад|debug|код|coding/.test(value) ? 1 : 0);
-  }
+  }).sort((a, b) => candidateRelevance(b,queries) - candidateRelevance(a,queries)).slice(0, 6);
   if (!candidates.length) return [];
   const articles = await Promise.allSettled(candidates.map(candidate => enrichArticle(candidate, fetchPublic, now, RECENCY_DAYS)));
   const good = articles.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);

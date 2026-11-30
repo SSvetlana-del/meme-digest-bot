@@ -296,3 +296,11 @@ it('shows safe skipped-image diagnostics to the owner',async()=>{
  expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Пропущено картинок с неверным форматом ответа: 1');
  expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Разбор картинки: description: invalid_type');
 });
+
+it('shows evidence-selection diagnostics and source titles to the owner for an empty research result',async()=>{
+ const f=fixture();enableImageInspection(f);await f.store.quotaExempt(42,'Sveta_akina');
+ f.agents.finishResearch=vi.fn().mockRejectedValue(new ServiceError('RESEARCH_INSUFFICIENT_EVIDENCE','Нет пары по теме.',{task:'research',reason:'no_relevant_memes',issues:[],selection:{sources:2,candidates:2,eligible:2,accepted:2,rejected:0,unavailable:0,pending:0}}));
+ await f.bot.handle(f.update(1));await f.finish('tg-1');await f.bot.handle(f.update(2,'/debug'));
+ const output=JSON.stringify(f.telegram.text.mock.calls);
+ expect(output).toContain('Причина: no_relevant_memes');expect(output).toContain('Источников: 2. Картинок: 2');expect(output).toContain('Публикации в подборке:');expect(output).toContain('https://example.org/one');expect(output).not.toContain('Подробности проверки структуры не сохранены');
+});

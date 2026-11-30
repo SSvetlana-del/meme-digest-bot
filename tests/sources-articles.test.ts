@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { decodeLegacyGoogleURL, enrichArticle, extractArticle, isRecentPublication, parseGoogleRPC, type ArticleFetcher } from '../src/articles.js';
-import { expandSearchQueries, parseBingFeed, parseGoogleCandidates } from '../src/sources.js';
+import { candidateRelevance, expandSearchQueries, parseBingFeed, parseGoogleCandidates } from '../src/sources.js';
 const now = new Date('2026-11-28T00:00:00Z');
 const body = 'Слон PHP против банана: банан можно съесть, и он помогает от судорог. Комикс turnoff.us сравнивает язык программирования с фруктом. Автор — программист Даниэль Стори. Комикс php vs banana появился 9 марта 2024 года. В статье от ноября 2026 года автор снова приводит эту шутку как пример мемов программистов.';
 const publisherHTML = (date = '2026-11-18T14:02:08Z') => `<html><head><meta property="article:published_time" content="${date}"><meta property="og:title" content="Мемы про языки программирования"><link rel="canonical" href="https://example.com/memes"></head><body><nav>Служебная навигация</nav><article><h1>Мемы про языки программирования</h1><p>${body}</p></article><footer>Подписывайтесь</footer></body></html>`;
@@ -69,4 +69,16 @@ describe('no-key search discovery and publisher resolution', () => {
     expect(result.excerpt).toContain('Комикс php vs banana');
     expect(fetcher.mock.calls[1]![3]).toMatchObject({ method: 'POST' });
   });
+});
+
+it('keeps job-search synonyms focused on interviews and resumes without broadening to office work',()=>{
+ const queries=['мемы поиск работы 2026','мемы найм 2026','job search memes 2026'];
+ const expanded=expandSearchQueries(queries);expect(expanded).toContain('мемы собеседование резюме');expect(expanded).toContain('job search interview memes');expect(expanded).toHaveLength(5);expect(expanded).toEqual(expect.arrayContaining(queries));
+ expect(expandSearchQueries(['мемы про котов'])).toEqual(['мемы про котов']);
+});
+it('ranks memes about interviews above general office memes for a job-search request',()=>{
+ const queries=['мемы про поиск работы'];
+ const interview={title:'Мемы про собеседования и резюме',snippet:'Подборка для кандидатов',url:'https://example.com/interview'};
+ const office={title:'Мемы про работу в офисе',snippet:'Коллеги, отпуск и дедлайны',url:'https://example.com/office'};
+ expect(candidateRelevance(interview,queries)).toBeGreaterThan(candidateRelevance(office,queries));
 });

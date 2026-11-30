@@ -52,6 +52,10 @@ export class Bot {
    const rows=[`Задание: ${attempt.id}`,`Этап: ${attempt.failedStage??attempt.stage}`,`Код: ${attempt.error??'ошибки нет'}`];
    if(details)rows.push(`Проверка: ${details.task}`,`Причина: ${details.reason}`,...details.issues.map(issue=>`${issue.path||'(корень)'}: ${issue.code}${issue.received?` (тип: ${issue.received})`:''}`));
    else if(attempt.stage==='failed')rows.push('Подробности проверки структуры не сохранены для этой ошибки.');
+   if(details?.selection){const n=details.selection;rows.push(`Источников: ${n.sources}. Картинок: ${n.candidates}, доступно для отбора: ${n.eligible}.`,`Подтверждено чтением: ${n.accepted}, отклонено: ${n.rejected}, сбой разбора: ${n.unavailable}, не прочитано: ${n.pending}.`);}
+   if(attempt.stage==='failed'&&attempt.preparedResearch){
+    rows.push('Публикации в подборке:',...attempt.preparedResearch.sources.slice(0,3).map(s=>`${s.id}: ${s.title.slice(0,120)} — ${s.url.slice(0,220)}`));
+   }
    if(attempt.inspectionFormatFailures)rows.push(`Пропущено картинок с неверным форматом ответа: ${attempt.inspectionFormatFailures}`,...(attempt.inspectionDiagnostics?.issues??[]).map(issue=>`Разбор картинки: ${issue.path||'(корень)'}: ${issue.code}`));
    await this.telegram.text(chat.id,rows.join('\n'));return;
   }

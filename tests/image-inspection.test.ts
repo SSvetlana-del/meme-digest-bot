@@ -50,3 +50,8 @@ it('still requires grounded descriptions and all three decisions for accepted im
  expect(imageTextSchema.safeParse({allowed:true,isMeme:true,relevant:true,name:'HR',description:'short'}).success).toBe(false);
  expect(imageTextSchema.safeParse({isMeme:false,relevant:false}).success).toBe(false);
 });
+
+it('does not require the requested search year to be printed on an otherwise relevant meme',async()=>{
+ vi.stubEnv('GIGACHAT_VISION_MODEL','');await inspectSourceImage('поиск работы в 2026 году',image);
+ expect(gigaJSON).toHaveBeenCalledWith(expect.stringContaining('не отклоняй подходящую шутку только потому'),{topic:'поиск работы в 2026 году',recognizedText:'Мы вам перезвоним'},expect.anything(),'image_analysis');
+});
