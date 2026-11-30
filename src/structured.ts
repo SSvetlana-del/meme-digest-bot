@@ -43,12 +43,47 @@ export function parseStructured(value:unknown):unknown{
  }
  if(candidates.length!==1||start>=0)throw new Error('Expected one complete JSON object');return candidates[0];
 }
+/** Accept reference envelopes only when their entire contents are known enum IDs. */
+function referenceArray(value:unknown,items:JSONSchema|undefined):unknown{
+ const allowed=items?.enum;
+ if(items?.type!=='string'||!Array.isArray(allowed))return value;
+ const unwrap=(item:unknown):unknown=>{
+  if(item&&typeof item==='object'&&!Array.isArray(item)){
+   const keys=Object.keys(item);if(keys.length===1&&['id','sourceId','imageId'].includes(keys[0]!))return (item as Record<string,unknown>)[keys[0]!];
+  }
+  return item;
+ };
+ let candidate=value;
+ if(typeof value==='string'&&value.trim().startsWith('[')){try{candidate=JSON.parse(value);}catch{return value;}}
+ const array=Array.isArray(candidate)?candidate.map(unwrap):[unwrap(candidate)];
+ return array.length&&array.every(id=>typeof id==='string'&&allowed.includes(id))?array:value;
+}
+/** Restore source references only from explicit evidence, never from the whole source catalog. */
+function explicitResearchReferences(value:unknown,schema:JSONSchema):unknown{
+ if(!value||typeof value!=='object'||Array.isArray(value))return value;
+ const root=value as Record<string,unknown>;if(!Array.isArray(root.memes))return value;
+ const props=(((schema.properties as JSONSchema|undefined)?.memes as JSONSchema|undefined)?.items as JSONSchema|undefined)?.properties as Record<string,JSONSchema>|undefined;
+ const allowed=(props?.sourceIds?.items as JSONSchema|undefined)?.enum;
+ if(!Array.isArray(allowed))return value;
+ return {...root,memes:root.memes.map(m=>{
+  if(!m||typeof m!=='object'||Array.isArray(m))return m;
+  const meme=m as Record<string,unknown>;
+  if(meme.sourceIds!==undefined&&meme.sourceIds!==null)return meme;
+  // A present singular field wins; do not hide an invalid or conflicting ID.
+  if(meme.sourceId!==undefined)return {...meme,sourceIds:meme.sourceId};
+  if(!Array.isArray(meme.evidence)||!meme.evidence.length)return meme;
+  const ids=meme.evidence.map(e=>e&&typeof e==='object'&&!Array.isArray(e)?(e as Record<string,unknown>).sourceId:undefined);
+  if(!ids.every(id=>typeof id==='string'&&allowed.includes(id)))return meme;
+  return {...meme,sourceIds:[...new Set(ids)]};
+ })};
+}
 /** Only unambiguous format normalization; required decisions and source/image IDs are still validated. */
 export function normalizeStructured(value:unknown,schema:JSONSchema):unknown{
  if(schema.type==='boolean'&&(value==='true'||value==='false'))return value==='true';
  if(schema.type==='array'){
   const items=schema.items as JSONSchema|undefined;
-  const array=typeof value==='string'&&items?.type==='string'?[value]:value;
+  const references=referenceArray(value,items);
+  const array=typeof references==='string'&&items?.type==='string'?[references]:references;
   return Array.isArray(array)?array.map(item=>normalizeStructured(item,items??{})):array;
  }
  if(schema.type==='object'&&value&&typeof value==='object'&&!Array.isArray(value)){
@@ -61,10 +96,12 @@ export function normalizeStructured(value:unknown,schema:JSONSchema):unknown{
  }
  return value;
 }
-export function validationIssues(error:z.ZodError){return error.issues.slice(0,12).map(issue=>{
+export function validationIssues(error:z.ZodError,value?:unknown){return error.issues.slice(0,12).map(issue=>{
  const rule=issue.code==='custom'?issue.params?.rule:undefined;
  const code=typeof rule==='string'&&['image_source_mismatch','image_name_mismatch','image_pair_missing','duplicate_meme','evidence_quote_mismatch'].includes(rule)?rule:issue.code;
- return {code,path:issue.path.map(part=>typeof part==='number'?part:typeof part==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(part)?part:'[field]').join('.')};
+ let input=value;for(const key of issue.path){input=input&&typeof input==='object'?Object.getOwnPropertyDescriptor(input,key)?.value:undefined;}
+ const received=issue.code==='invalid_type'&&['sourceIds','imageIds'].includes(String(issue.path.at(-1)))?{received:input===undefined?'missing':input===null?'null':Array.isArray(input)?'array':typeof input}:{};
+ return {code,...received,path:issue.path.map(part=>typeof part==='number'?part:typeof part==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(part)?part:'[field]').join('.')};
 });}
 export function structuredTask(schema:JSONSchema):string{
  const keys=Object.keys((schema.properties??{}) as object);
@@ -80,9 +117,10 @@ export async function runStructured<T>(schema:z.ZodType<T>,request:(repair?:{pre
   let issues:{code:string;path:string}[]=[];
   try{
    if(reply.finishReason==='length'){lastReason='truncated';throw new Error('Truncated');}
-   const value=normalizeStructured(parseStructured(reply.value),spec);const parsed=schema.safeParse(value);
+   const decoded=parseStructured(reply.value);
+   const value=normalizeStructured(task==='research'?explicitResearchReferences(decoded,spec):decoded,spec);const parsed=schema.safeParse(value);
    if(parsed.success)return parsed.data;
-   issues=validationIssues(parsed.error);lastReason='schema';
+   issues=validationIssues(parsed.error,value);lastReason='schema';
   }catch{if(lastReason!=='truncated')lastReason='json_syntax';}
   if(!issues.length)issues=[{code:lastReason,path:''}];
   lastIssues=issues;

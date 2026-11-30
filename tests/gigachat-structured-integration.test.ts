@@ -125,3 +125,11 @@ it('uploads through the compatible official host after 404 and keeps file use an
  const {gigaImageJSON}=await import('../src/gigachat.js');await expect(gigaImageJSON('Read',{},z.object({name:z.string()}),{bytes:new Uint8Array([1]),contentType:'image/jpeg'})).resolves.toEqual({name:'Мем'});
  expect(http.mock.calls.slice(2).every(call=>String(call[0]).startsWith('https://gigachat.devices.sberbank.ru/api/v1/'))).toBe(true);
 });
+it('switches malformed native image JSON to a forced function for its only repair attempt',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({choices:[{message:{content:'This is not JSON'},finish_reason:'stop'}]})).mockResolvedValueOnce(reply({allowed:true,isMeme:false,relevant:false}));
+ const {gigaJSON}=await import('../src/gigachat.js');const schema=z.object({allowed:z.boolean(),isMeme:z.boolean(),relevant:z.boolean()});
+ expect(await gigaJSON('Classify OCR',{recognizedText:'caption'},schema,'image_analysis')).toEqual({allowed:true,isMeme:false,relevant:false});
+ const first=JSON.parse(http.mock.calls[1]![1].body),second=JSON.parse(http.mock.calls[2]![1].body);
+ expect(first.response_format.type).toBe('json_schema');expect(second.function_call).toEqual({name:'provide_result'});expect(second.response_format).toBeUndefined();
+ expect(JSON.parse(second.messages[1].content)).toMatchObject({previousOutput:'This is not JSON',validationIssues:[{code:'json_syntax',path:''}]});expect(http).toHaveBeenCalledTimes(3);
+});

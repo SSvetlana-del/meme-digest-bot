@@ -50,7 +50,7 @@ export class Bot {
    if(!attempt||attempt.userId!==user||attempt.chatId!==chat.id){await this.telegram.text(chat.id,'Диагностика появится после следующего запроса. Старые ошибки без сохранённых деталей восстановить нельзя.');return;}
    const details=attempt.errorDiagnostics;
    const rows=[`Задание: ${attempt.id}`,`Этап: ${attempt.failedStage??attempt.stage}`,`Код: ${attempt.error??'ошибки нет'}`];
-   if(details)rows.push(`Проверка: ${details.task}`,`Причина: ${details.reason}`,...details.issues.map(issue=>`${issue.path||'(корень)'}: ${issue.code}`));
+   if(details)rows.push(`Проверка: ${details.task}`,`Причина: ${details.reason}`,...details.issues.map(issue=>`${issue.path||'(корень)'}: ${issue.code}${issue.received?` (тип: ${issue.received})`:''}`));
    else if(attempt.stage==='failed')rows.push('Подробности проверки структуры не сохранены для этой ошибки.');
    if(attempt.inspectionFormatFailures)rows.push(`Пропущено картинок с неверным форматом ответа: ${attempt.inspectionFormatFailures}`,...(attempt.inspectionDiagnostics?.issues??[]).map(issue=>`Разбор картинки: ${issue.path||'(корень)'}: ${issue.code}`));
    await this.telegram.text(chat.id,rows.join('\n'));return;

@@ -1,4 +1,4 @@
-export interface FailureDiagnostics {task:string;reason:string;issues:{code:string;path:string}[]}
+export interface FailureDiagnostics {task:string;reason:string;issues:{code:string;path:string;received?:string}[]}
 export class ServiceError extends Error {
  constructor(public code:string,public hint:string,public diagnostics?:FailureDiagnostics){super(hint);this.name='ServiceError';}
 }

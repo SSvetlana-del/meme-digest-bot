@@ -35,3 +35,30 @@ it('repairs a paraphrased evidence quote instead of reporting missing research',
  await expect(runStructured(researchResponseSchema(sources),request)).resolves.toMatchObject({memes});
  expect(request.mock.calls[1]![0]).toMatchObject({issues:[{code:'evidence_quote_mismatch',path:'memes.0.evidence.0.quote'}]});
 });
+it.each(['singular','evidence','envelope','serialized'] as const)('normalizes %s source references using explicit known IDs while preserving evidence checks',async variant=>{
+ const raw=structuredClone(memes) as unknown as Array<Record<string,unknown>>;
+ for(const [n,m] of raw.entries()){
+  if(variant==='singular'){delete m.sourceIds;m.sourceId=`s${n}`;}
+  if(variant==='evidence')m.sourceIds=null;
+  if(variant==='envelope')m.sourceIds={id:`s${n}`};
+  if(variant==='serialized')m.sourceIds=JSON.stringify([`s${n}`]);
+ }
+ const request=vi.fn().mockResolvedValue({value:{memes:raw}});
+ expect((await runStructured(researchResponseSchema(sources),request)).memes.map(m=>m.sourceIds)).toEqual([['s0'],['s1']]);expect(request).toHaveBeenCalledTimes(1);
+});
+it('does not reconstruct references when neither citation nor singular source ID is present',async()=>{
+ const raw=structuredClone(memes) as unknown as Array<Record<string,unknown>>;delete raw[0]!.sourceIds;delete raw[0]!.evidence;
+ const request=vi.fn().mockResolvedValue({value:{memes:raw}});
+ await expect(runStructured(researchResponseSchema(sources),request)).rejects.toMatchObject({code:'GIGA_INVALID_JSON_RESEARCH',diagnostics:{issues:expect.arrayContaining([{code:'invalid_type',path:'memes.0.sourceIds',received:'missing'}])}});
+});
+it('does not overwrite a supplied invalid source or accept evidence belonging to another image',async()=>{
+ const wrong=structuredClone(memes);wrong[0]!.sourceIds=['made-up'];
+ await expect(runStructured(researchResponseSchema(sources),vi.fn().mockResolvedValue({value:{memes:wrong}}))).rejects.toMatchObject({code:'GIGA_INVALID_JSON_RESEARCH'});
+ const conflict=structuredClone(memes) as unknown as Array<Record<string,unknown>>;conflict[0]!.sourceIds=null;conflict[0]!.evidence=memes[1]!.evidence;
+ await expect(runStructured(researchResponseSchema(sources),vi.fn().mockResolvedValue({value:{memes:conflict}}))).rejects.toMatchObject({code:'GIGA_INVALID_JSON_RESEARCH'});
+});
+it('reports only safe type names for invalid reference containers, never their contents',async()=>{
+ const raw=structuredClone(memes) as unknown as Array<Record<string,unknown>>;raw[0]!.sourceIds={secret:'private content'};
+ try{await runStructured(researchResponseSchema(sources),vi.fn().mockResolvedValue({value:{memes:raw}}));throw Error('expected failure');}
+ catch(error){expect(error).toMatchObject({diagnostics:{issues:[{code:'invalid_type',path:'memes.0.sourceIds',received:'object'}]}});expect(JSON.stringify(error)).not.toContain('private content');}
+});
