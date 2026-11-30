@@ -59,7 +59,7 @@ export class Orchestrator {
      const accepted=()=>new Set(images.filter(i=>!i.needsVisualAnalysis||i.visualReview==='accepted').map(i=>i.url)).size;
      const pending=images.filter(i=>i.needsVisualAnalysis&&!i.visualReview);
      const count=job.inspectionIndex??0;
-     if(accepted()>=2||!pending.length||count>=12){job.stage='research';}
+     if((!job.inspectionFallback&&accepted()>=2)||!pending.length||count>=12){job.stage='research';}
      else{
       if(count===0)await this.status(job,process.env.GIGACHAT_VISION_MODEL?.trim()?'У картинок мало подписей на странице. Читаю сами изображения…':'У картинок мало подписей на странице. Распознаю надписи, чтобы объяснение совпадало с мемами…');
       else if(count%3===0)await this.status(job,`Проверено картинок: ${count}. Продолжаю искать подходящие по теме…`);
@@ -67,10 +67,10 @@ export class Orchestrator {
       const inspected=await this.agents.inspectSourceImage!(job.topic,image);
       if(inspected)Object.assign(image,inspected);else image.visualReview='rejected';
       job.inspectionIndex=count+1;
-      job.stage=accepted()>=2||job.inspectionIndex>=12||pending.length===1?'research':'inspect';
+      job.stage=(!job.inspectionFallback&&accepted()>=2)||job.inspectionIndex>=12||pending.length===1?'research':'inspect';
      }
     }else if(job.stage==='research'){
-     await this.status(job,job.mode==='again'?'Ищу другие мемы на ту же тему, исключая уже показанные…':'Ресерчер ищет свежие упоминания мемов и проверяет источники…');
+     if(!job.preparedResearch)await this.status(job,job.mode==='again'?'Ищу другие мемы на ту же тему, исключая уже показанные…':'Ресерчер ищет свежие упоминания мемов и проверяет источники…');
      const requestTopic=job.mode==='edit'&&job.research?`${job.topic}. При наличии подтвержденных картинок приоритет этим мемам: ${job.research.memes.map(m=>m.name).join(', ')}`:job.topic;
      job.research=job.preparedResearch&&this.agents.finishResearch?await this.agents.finishResearch(job.preparedResearch,job.exclusions,message=>this.status(job,message)):await this.agents.research(requestTopic,job.mode==='again'?job.exclusions:undefined,message=>this.status(job,message));
      assertNovelResearch(job.research,job.exclusions);job.stage=next[job.stage]!;
@@ -110,6 +110,13 @@ export class Orchestrator {
     }
     await this.store.save(job);
    }catch(error){
+    // Captions are only candidates. If they proved insufficient, read the remaining
+    // uncaptioned images once before giving up; never bypass provider moderation.
+    if(job.stage==='research'&&error instanceof ServiceError&&['RESEARCH_INSUFFICIENT_EVIDENCE','RESEARCH_NO_NEW_MEMES'].includes(error.code)&&staged&&!job.inspectionFallback&&(job.inspectionIndex??0)<12&&job.preparedResearch?.sources.some(s=>s.images?.some(i=>i.needsVisualAnalysis&&!i.visualReview))){
+     job.inspectionFallback=true;job.stage='inspect';
+     await this.status(job,'Подписей оказалось недостаточно для этой темы. Проверяю надписи на остальных картинках из найденных публикаций…');
+     await this.store.save(job);await this.queue.enqueue(job);return;
+    }
     const failure=failureDetails(error,job.stage);
     job.error=failure.code;
     job.failedStage=job.stage;

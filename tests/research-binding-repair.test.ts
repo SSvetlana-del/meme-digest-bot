@@ -29,3 +29,9 @@ it('finds a valid distinct pair when greedily picking the first image would bloc
  const facts:Research={topic:'IT',checkedAt:'2026-11-29',sources:[first],memes:[{...memes[0]!,origin:'Не подтверждено',sourceIds:['s0'],imageIds:['i0','alternative']},{...memes[1]!,origin:'Не подтверждено',sourceIds:['s0'],imageIds:['i0']}]};
  const selected=selectBoundImages(facts);expect(selected.map(i=>i.sourceImageId)).toEqual(['alternative','i0']);expect(imagesBoundToFacts(facts,selected)).toBe(true);
 });
+it('repairs a paraphrased evidence quote instead of reporting missing research',async()=>{
+ const wrong=structuredClone(memes);wrong[0]!.evidence[0]!.quote='Таких слов в публикации вообще не было.';
+ const request=vi.fn().mockResolvedValueOnce({value:{memes:wrong}}).mockResolvedValueOnce({value:{memes}});
+ await expect(runStructured(researchResponseSchema(sources),request)).resolves.toMatchObject({memes});
+ expect(request.mock.calls[1]![0]).toMatchObject({issues:[{code:'evidence_quote_mismatch',path:'memes.0.evidence.0.quote'}]});
+});

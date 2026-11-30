@@ -248,3 +248,24 @@ it('never treats a provider safety refusal as permission to try other images',as
  const f=fixture();enableImageInspection(f);vi.mocked(f.agents.inspectSourceImage!).mockRejectedValueOnce(new ServiceError('GIGA_OUTPUT_BLOCKED_IMAGE_ANALYSIS','Гигачат отклонил картинку.'));
  await f.bot.handle(f.update(1));await f.finish('tg-1');expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(1);expect(f.telegram.album).not.toHaveBeenCalled();expect(await f.store.used(42)).toBe(0);
 });
+it('reads remaining uncaptioned images once when rich captions fail to establish the topic',async()=>{
+ const f=fixture();const draft=enableImageInspection(f,2);
+ for(const [n,s] of draft.sources.entries())for(const image of (s.images??[]).slice(0,1)){image.needsVisualAnalysis=false;image.visualReview='accepted';image.title=research.memes[n]!.name;}
+ const finish=f.agents.finishResearch!;
+ f.agents.finishResearch=vi.fn().mockRejectedValueOnce(new ServiceError('RESEARCH_INSUFFICIENT_EVIDENCE','Недостаточно фактов.')).mockImplementation(finish);
+ await f.bot.handle(f.update(1));await f.finish('tg-1');
+ expect(f.agents.prepareResearch).toHaveBeenCalledTimes(1);
+ expect(f.agents.finishResearch).toHaveBeenCalledTimes(2);
+ expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(2);
+ expect((await f.store.get('tg-1'))?.inspectionFallback).toBe(true);
+ expect(f.telegram.album).toHaveBeenCalledTimes(1);expect(await f.store.used(42)).toBe(1);
+ const statuses=(f.telegram.text.mock.calls as unknown as Array<[number,string]>).map(call=>call[1]);
+ expect(statuses.filter(s=>s==='Ресерчер ищет свежие упоминания мемов и проверяет источники…')).toHaveLength(1);
+});
+it('does not loop indefinitely when remaining pictures still do not establish the topic',async()=>{
+ const f=fixture();enableImageInspection(f,2);
+ f.agents.finishResearch=vi.fn().mockRejectedValue(new ServiceError('RESEARCH_INSUFFICIENT_EVIDENCE','Недостаточно фактов.'));
+ await f.bot.handle(f.update(1));await f.finish('tg-1');
+ expect(f.agents.finishResearch).toHaveBeenCalledTimes(2);expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(4);
+ expect(f.telegram.album).not.toHaveBeenCalled();expect(await f.store.used(42)).toBe(0);
+});

@@ -63,7 +63,7 @@ export function normalizeStructured(value:unknown,schema:JSONSchema):unknown{
 }
 export function validationIssues(error:z.ZodError){return error.issues.slice(0,12).map(issue=>{
  const rule=issue.code==='custom'?issue.params?.rule:undefined;
- const code=typeof rule==='string'&&['image_source_mismatch','image_name_mismatch','image_pair_missing','duplicate_meme'].includes(rule)?rule:issue.code;
+ const code=typeof rule==='string'&&['image_source_mismatch','image_name_mismatch','image_pair_missing','duplicate_meme','evidence_quote_mismatch'].includes(rule)?rule:issue.code;
  return {code,path:issue.path.map(part=>typeof part==='number'?part:typeof part==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(part)?part:'[field]').join('.')};
 });}
 export function structuredTask(schema:JSONSchema):string{
