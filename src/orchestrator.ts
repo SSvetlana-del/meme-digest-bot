@@ -61,7 +61,7 @@ export class Orchestrator {
      const count=job.inspectionIndex??0;
      if(accepted()>=2||!pending.length||count>=12){job.stage='research';}
      else{
-      if(count===0)await this.status(job,'У картинок мало подписей на странице. Читаю сами изображения, чтобы объяснение совпадало с мемами…');
+      if(count===0)await this.status(job,process.env.GIGACHAT_VISION_MODEL?.trim()?'У картинок мало подписей на странице. Читаю сами изображения…':'У картинок мало подписей на странице. Распознаю надписи, чтобы объяснение совпадало с мемами…');
       else if(count%3===0)await this.status(job,`Проверено картинок: ${count}. Продолжаю искать подходящие по теме…`);
       const image=pending[0]!;
       const inspected=await this.agents.inspectSourceImage!(job.topic,image);

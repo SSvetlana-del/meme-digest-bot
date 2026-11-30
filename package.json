@@ -13,14 +13,18 @@
     "webhook:setup": "node --env-file-if-exists=.env --import tsx scripts/set-webhook.ts",
     "smoke": "node --env-file-if-exists=.env --import tsx scripts/smoke-images.ts",
     "jobs:resolve": "node --env-file-if-exists=.env --import tsx scripts/resolve-job.ts",
-    "smoke:images": "node --env-file-if-exists=.env --import tsx scripts/smoke-images.ts"
+    "smoke:images": "node --env-file-if-exists=.env --import tsx scripts/smoke-images.ts",
+    "smoke:ocr": "node --env-file-if-exists=.env --import tsx scripts/smoke-ocr.ts"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/rus": "1.0.0",
     "@upstash/qstash": "2.13.0",
     "@upstash/redis": "1.41.1",
     "@vercel/node": "34.0.0",
     "cheerio": "1.2.0",
     "fast-xml-parser": "5.12.1",
+    "tesseract.js": "7.0.0",
     "undici": "8.14.0",
     "zod": "4.6.7"
   },

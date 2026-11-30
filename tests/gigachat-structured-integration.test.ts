@@ -100,6 +100,7 @@ it('uploads one ready image, reads it through attachments with the configured mo
  expect(await gigaImageJSON('Read the image',{topic:'поиск работы'},z.object({name:z.string()}),{bytes:new Uint8Array([1,2]),contentType:'image/jpeg'})).toEqual({name:'Ожидание HR'});
  const form=http.mock.calls[1]![1].body as FormData;expect(form.get('purpose')).toBe('general');expect(form.get('file')).toBeInstanceOf(Blob);
  const body=JSON.parse(http.mock.calls[2]![1].body);expect(body.messages[1].attachments).toEqual(['file-123']);expect(body.model).toBe('GigaChat');expect(body.function_call).toBe('none');expect(body).not.toHaveProperty('functions');
+ expect(body).not.toHaveProperty('response_format');
  expect(http.mock.calls[3]![0]).toMatch(/\/files\/file-123\/delete$/);expect(http.mock.calls[3]![1].method).toBe('POST');
 });
 it('deletes an uploaded image after a provider safety refusal without accepting or retrying it',async()=>{
@@ -109,10 +110,15 @@ it('deletes an uploaded image after a provider safety refusal without accepting 
  expect(http).toHaveBeenCalledTimes(4);expect(http.mock.calls[3]![0]).toMatch(/\/delete$/);
 });
 it('does not silently upgrade the model when it rejects image input',async()=>{
- http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({id:'file-123'})).mockResolvedValueOnce(Response.json({}, {status:422})).mockResolvedValueOnce(Response.json({}, {status:422})).mockResolvedValueOnce(Response.json({deleted:true}));
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({id:'file-123'})).mockResolvedValueOnce(Response.json({}, {status:422})).mockResolvedValueOnce(Response.json({deleted:true}));
  const {gigaImageJSON}=await import('../src/gigachat.js');
  await expect(gigaImageJSON('Read',{},z.object({name:z.string()}),{bytes:new Uint8Array([1]),contentType:'image/png'})).rejects.toMatchObject({code:'GIGA_IMAGE_REQUEST_REJECTED'});
- expect(http.mock.calls.slice(2,4).map(call=>JSON.parse(call[1].body).model)).toEqual(['GigaChat','GigaChat']);expect(http.mock.calls[4]![0]).toMatch(/\/delete$/);
+ expect(JSON.parse(http.mock.calls[2]![1].body).model).toBe('GigaChat');expect(http.mock.calls[3]![0]).toMatch(/\/delete$/);expect(http).toHaveBeenCalledTimes(4);
+});
+it('uses a vision model only when explicitly selected and leaves the text model unchanged',async()=>{
+ http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({id:'file-123'})).mockResolvedValueOnce(Response.json({choices:[{message:{content:'{"name":"Мем"}'},finish_reason:'stop'}]})).mockResolvedValueOnce(Response.json({deleted:true})).mockResolvedValueOnce(Response.json({choices:[{message:{content:'Текст'},finish_reason:'stop'}]}));
+ const {gigaImageJSON,gigaText}=await import('../src/gigachat.js');await gigaImageJSON('Read',{},z.object({name:z.string()}),{bytes:new Uint8Array([1]),contentType:'image/jpeg'},'GigaChat-2-Pro');await gigaText('Write',{});
+ expect(JSON.parse(http.mock.calls[2]![1].body).model).toBe('GigaChat-2-Pro');expect(JSON.parse(http.mock.calls[4]![1].body).model).toBe('GigaChat');
 });
 it('uploads through the compatible official host after 404 and keeps file use and cleanup on that host',async()=>{
  http.mockResolvedValueOnce(oauth()).mockResolvedValueOnce(Response.json({}, {status:404})).mockResolvedValueOnce(Response.json({id:'file-123'})).mockResolvedValueOnce(Response.json({choices:[{message:{content:'{"name":"Мем"}'},finish_reason:'stop'}]})).mockResolvedValueOnce(Response.json({deleted:true}));

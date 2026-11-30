@@ -68,7 +68,7 @@ export function validationIssues(error:z.ZodError){return error.issues.slice(0,1
 });}
 export function structuredTask(schema:JSONSchema):string{
  const keys=Object.keys((schema.properties??{}) as object);
- return keys.includes('isMeme')&&keys.includes('visibleText')?'image_analysis':keys.includes('memes')?'research':keys.includes('queries')?'queries':keys.includes('allowed')?'moderation':keys.includes('grounded')?'fact_check':'structured';
+ return keys.includes('isMeme')?'image_analysis':keys.includes('memes')?'research':keys.includes('queries')?'queries':keys.includes('allowed')?'moderation':keys.includes('grounded')?'fact_check':'structured';
 }
 export async function runStructured<T>(schema:z.ZodType<T>,request:(repair?:{previous:unknown;issues:{code:string;path:string}[]},attempt?:number)=>Promise<{value:unknown;finishReason?:string}>):Promise<T>{
  const spec=z.toJSONSchema(schema) as JSONSchema;const task=structuredTask(spec);
