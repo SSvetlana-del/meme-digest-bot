@@ -269,3 +269,30 @@ it('does not loop indefinitely when remaining pictures still do not establish th
  expect(f.agents.finishResearch).toHaveBeenCalledTimes(2);expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(4);
  expect(f.telegram.album).not.toHaveBeenCalled();expect(await f.store.used(42)).toBe(0);
 });
+it('skips one malformed image analysis and delivers a pair from subsequent confirmed candidates',async()=>{
+ const f=fixture();enableImageInspection(f,1);
+ vi.mocked(f.agents.inspectSourceImage!).mockRejectedValueOnce(new ServiceError('GIGA_INVALID_JSON_IMAGE_ANALYSIS','Неверный формат.',{task:'image_analysis',reason:'schema',issues:[{code:'invalid_type',path:'name'}]}));
+ await f.bot.handle(f.update(1));await f.finish('tg-1');
+ expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(3);expect(f.telegram.album).toHaveBeenCalledTimes(1);expect(await f.store.used(42)).toBe(1);
+ expect((await f.store.get('tg-1'))?.inspectionFormatFailures).toBe(1);
+ expect((await f.store.get('tg-1'))?.inspectionDiagnostics?.issues[0]?.path).toBe('name');
+});
+it('bounds malformed candidate skipping and preserves quota when none can be validated',async()=>{
+ const f=fixture();enableImageInspection(f,14);
+ vi.mocked(f.agents.inspectSourceImage!).mockRejectedValue(new ServiceError('GIGA_INVALID_JSON_IMAGE_ANALYSIS','Неверный формат.'));
+ await f.bot.handle(f.update(1));await f.finish('tg-1');
+ expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(12);expect(f.telegram.album).not.toHaveBeenCalled();expect(await f.store.used(42)).toBe(0);
+ expect((await f.store.get('tg-1'))?.stage).toBe('failed');
+});
+it.each(['GIGA_COMPLETION_HTTP_401','GIGA_COMPLETION_HTTP_429','GIGA_IMAGE_ANALYSIS_TIMEOUT'])('does not hide provider failure %s by skipping images',async code=>{
+ const f=fixture();enableImageInspection(f,2);vi.mocked(f.agents.inspectSourceImage!).mockRejectedValue(new ServiceError(code,'Ошибка API.'));
+ await f.bot.handle(f.update(1));await f.finish('tg-1');
+ expect(f.agents.inspectSourceImage).toHaveBeenCalledTimes(1);expect((await f.store.get('tg-1'))?.error).toBe(code);expect(f.telegram.album).not.toHaveBeenCalled();
+});
+it('shows safe skipped-image diagnostics to the owner',async()=>{
+ const f=fixture();enableImageInspection(f,1);await f.store.quotaExempt(42,'Sveta_akina');
+ vi.mocked(f.agents.inspectSourceImage!).mockRejectedValueOnce(new ServiceError('GIGA_INVALID_JSON_IMAGE_ANALYSIS','Неверный формат.',{task:'image_analysis',reason:'schema',issues:[{code:'invalid_type',path:'description'}]}));
+ await f.bot.handle(f.update(1));await f.finish('tg-1');await f.bot.handle(f.update(2,'/debug'));
+ expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Пропущено картинок с неверным форматом ответа: 1');
+ expect(JSON.stringify(f.telegram.text.mock.calls)).toContain('Разбор картинки: description: invalid_type');
+});

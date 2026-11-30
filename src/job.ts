@@ -7,7 +7,7 @@ export interface Job {
  revision?:string;previousPost?:string;research?:Research;post?:string;images?:ImageAsset[];
  editKind?:EditKind;
  exclusions?:ResearchExclusions;sourceJobId?:string;
- preparedResearch?:PreparedResearch;inspectionIndex?:number;inspectionFallback?:boolean;
+ preparedResearch?:PreparedResearch;inspectionIndex?:number;inspectionFallback?:boolean;inspectionFormatFailures?:number;inspectionDiagnostics?:FailureDiagnostics;
  messageIds?:number[];error?:string;
  errorDiagnostics?:FailureDiagnostics;failedStage?:Stage;
 }

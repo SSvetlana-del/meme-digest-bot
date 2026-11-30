@@ -37,3 +37,16 @@ it('skips unreadable text instead of inventing visual details or sending picture
  vi.stubEnv('GIGACHAT_VISION_MODEL','');vi.mocked(readImageText).mockResolvedValue(null);
  expect(await inspectSourceImage('поиск работы',image)).toBeNull();expect(gigaImageJSON).not.toHaveBeenCalled();expect(gigaJSON).not.toHaveBeenCalled();
 });
+it('accepts an explicit negative OCR verdict without requiring invented descriptive fields',async()=>{
+ const {imageTextSchema}=await import('../src/image-inspection.js');
+ const {runStructured}=await import('../src/structured.js');
+ const request=vi.fn().mockResolvedValue({value:{allowed:true,isMeme:false,relevant:false}});
+ await expect(runStructured(imageTextSchema,request)).resolves.toEqual({allowed:true,isMeme:false,relevant:false,name:'',description:''});
+ expect(request).toHaveBeenCalledTimes(1);
+});
+it('still requires grounded descriptions and all three decisions for accepted images',async()=>{
+ const {imageTextSchema}=await import('../src/image-inspection.js');
+ expect(imageTextSchema.safeParse({allowed:true,isMeme:true,relevant:true}).success).toBe(false);
+ expect(imageTextSchema.safeParse({allowed:true,isMeme:true,relevant:true,name:'HR',description:'short'}).success).toBe(false);
+ expect(imageTextSchema.safeParse({isMeme:false,relevant:false}).success).toBe(false);
+});

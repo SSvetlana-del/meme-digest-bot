@@ -64,8 +64,17 @@ export class Orchestrator {
       if(count===0)await this.status(job,process.env.GIGACHAT_VISION_MODEL?.trim()?'У картинок мало подписей на странице. Читаю сами изображения…':'У картинок мало подписей на странице. Распознаю надписи, чтобы объяснение совпадало с мемами…');
       else if(count%3===0)await this.status(job,`Проверено картинок: ${count}. Продолжаю искать подходящие по теме…`);
       const image=pending[0]!;
-      const inspected=await this.agents.inspectSourceImage!(job.topic,image);
-      if(inspected)Object.assign(image,inspected);else image.visualReview='rejected';
+      try{
+       const inspected=await this.agents.inspectSourceImage!(job.topic,image);
+       if(inspected)Object.assign(image,inspected);else image.visualReview='rejected';
+      }catch(error){
+       // A malformed candidate is not evidence. Skip only this bounded format failure;
+       // auth, billing, transport and provider safety refusals still fail explicitly.
+       if(!(error instanceof ServiceError)||error.code!=='GIGA_INVALID_JSON_IMAGE_ANALYSIS')throw error;
+       image.visualReview='unavailable';job.inspectionFormatFailures=(job.inspectionFormatFailures??0)+1;
+       if(error.diagnostics)job.inspectionDiagnostics=error.diagnostics;
+       if(job.inspectionFormatFailures===1)await this.status(job,'Не удалось разобрать ответ по одной картинке. Пропускаю её и проверяю остальные…');
+      }
       job.inspectionIndex=count+1;
       job.stage=(!job.inspectionFallback&&accepted()>=2)||job.inspectionIndex>=12||pending.length===1?'research':'inspect';
      }
